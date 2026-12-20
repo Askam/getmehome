@@ -7,11 +7,7 @@ import org.json.*;
 // Conservative SIRI Lite interpretation. A prediction without a scheduled
 // timestamp can be displayed but must never identify the last train.
 public final class Transit {
-    static final Map<String,String> lines=new HashMap<>();
-    static {
-        for(int i=1;i<=14;i++)lines.put("C0"+(1370+i),"M"+i);
-        lines.put("C01386","M3B");lines.put("C01387","M7B");
-    }
+    static final Map<String,String> lines=Network.LINES;
     static String value(Object o){
         if(o instanceof JSONArray)return value(((JSONArray)o).opt(0));
         if(o instanceof JSONObject)return value(((JSONObject)o).opt("value"));

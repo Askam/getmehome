@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -16,26 +17,41 @@ DATA = Path(os.environ.get("METRO_DATA", "/var/lib/getmehome"))
 SOURCE = "https://eu.ftp.opendatasoft.com/stif/GTFS/IDFM-gtfs.zip"
 
 
-def prepare(archive, stamp, state):
-    target = DATA / "metro.pending"
+def compile_feed(archive, stamp, full):
+    """Return (sha256, size, station numbers, line codes) of a validated file."""
+    target = DATA / ("network.pending" if full else "metro.pending")
     result = subprocess.run(
         ["java", "-Xmx384m", "-cp", str(ROOT / "classes"), "Prepare",
-         str(archive), str(target), str(stamp)],
+         str(archive), str(target), str(stamp)] + (["full"] if full else []),
         capture_output=True, timeout=900, check=True, text=True)
-    ids = sorted(set(result.stdout.splitlines()))
-    if len(ids) < 300 or not all(i.isdecimal() for i in ids):
-        raise ValueError("Invalid metro stations")
+    out = set(result.stdout.splitlines())
+    lines = sorted(x[2:] for x in out if x.startswith("L:"))
+    ids = sorted(x for x in out if not x.startswith("L:"))
+    if len(ids) < (1000 if full else 300) or not all(i.isdecimal() for i in ids):
+        raise ValueError("Invalid stations")
+    if full and (len(lines) < 60 or not all(re.fullmatch(r"C[0-9]{5}", x) for x in lines)):
+        raise ValueError("Invalid lines")
     sha = hashlib.sha256(target.read_bytes()).hexdigest()
-    filename = sha + ".gz"
-    os.replace(target, DATA / filename)
-    info = {"stamp": stamp, "sha256": sha, "stations": ids, "bytes": (DATA / filename).stat().st_size}
+    os.replace(target, DATA / (sha + ".gz"))
+    return sha, (DATA / (sha + ".gz")).stat().st_size, ids, lines
+
+
+def prepare(archive, stamp, state):
+    # v1: metro only, for Android 1.3.0. v2: metro, RER, Transilien, tram, Noctilien.
+    sha, size, ids, _ = compile_feed(archive, stamp, False)
+    sha2, size2, ids2, lines = compile_feed(archive, stamp, True)
+    info = {"stamp": stamp, "sha256": sha, "bytes": size,
+            "v2": {"stamp": stamp, "sha256": sha2, "bytes": size2},
+            "stations": sorted(set(ids) | set(ids2)), "lines": lines}
     tmp = DATA / "current.tmp"
     tmp.write_text(json.dumps(info))
     os.replace(tmp, DATA / "current.json")
+    keep = {sha + ".gz", sha2 + ".gz", state.get("sha256", "") + ".gz",
+            state.get("v2", {}).get("sha256", "") + ".gz"}
     for f in DATA.glob("*.gz"):
-        if f.name not in (filename, state.get("sha256", "") + ".gz") and time.time()-f.stat().st_mtime > 86400:
+        if f.name not in keep and time.time()-f.stat().st_mtime > 86400:
             f.unlink()
-    print("Published", len(ids), "stations", stamp, sha)
+    print("Published", len(ids), "metro and", len(ids2), "network stations,", len(lines), "lines", stamp, sha, sha2)
 
 
 def refresh():
@@ -44,7 +60,7 @@ def refresh():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         manifest = DATA / "current.json"
         state = json.loads(manifest.read_text()) if manifest.exists() else {}
-        if state and not (DATA / (state["sha256"] + ".gz")).is_file():
+        if state and not all((DATA / (x["sha256"] + ".gz")).is_file() for x in (state, state.get("v2", {"sha256": ""}))):
             state = {}
         req = urllib.request.Request(SOURCE)
         if state:

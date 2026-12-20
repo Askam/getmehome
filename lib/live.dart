@@ -234,7 +234,7 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                       final s = results[i];
                       return ListTile(
                         title: Text(s['name']),
-                        subtitle: Text('Métro  ${s["lines"]}'),
+                        subtitle: Text('${s["lines"]}'),
                         trailing: m['${key}Id'] == s['id']
                             ? const Icon(Icons.check_circle)
                             : null,
@@ -333,6 +333,9 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final legs = m['legs'] as List? ?? [];
+    // After the last metro, RER or tram: next way home, Noctilien included.
+    final night = m['night'] as List? ?? [];
+    final afterLast = night.isNotEmpty && (legs.isEmpty || m['missed'] == true);
     final deps = m['departures'] as List? ?? [];
     final origin = m['station'] ?? '', home = m['home'] ?? '';
     final valid = m['valid'] == true;
@@ -351,6 +354,8 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
         ? 'Où rentres-tu ?'
         : home == origin
         ? 'Tu es à destination'
+        : afterLast
+        ? 'Bus de nuit à ${night.first["dep"]}'
         : legs.isEmpty
         ? 'Aucun trajet trouvé'
         : m['missed'] == true
@@ -453,10 +458,12 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                         Text(
                           risk != ''
                               ? '$risk · Cherche un départ plus tôt.'
+                              : afterLast
+                              ? 'Dernier train passé · Pars à ${m["nightLeave"]}   ·   Arrivée ${m["nightArrive"]}'
                               : legs.isNotEmpty
                               ? 'Départ conseillé ${m["safe"]}   ·   Arrivée ${legs.last["arr"]}'
                               : valid
-                              ? 'Métro parisien · Horaires prévus'
+                              ? 'Métro, RER, tram · Horaires prévus'
                               : 'Mets à jour les données ci-dessous.',
                           style: const TextStyle(color: Colors.white),
                         ),
@@ -544,7 +551,7 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                 OutlinedButton.icon(
                   onPressed: ready ? () => load('locate') : null,
                   icon: const Icon(Icons.my_location),
-                  label: const Text('Trouver le métro le plus proche'),
+                  label: const Text('Trouver la station la plus proche'),
                 ),
                 if (m['distance'] >= 0)
                   small(
@@ -627,6 +634,30 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                   ],
                 ])
               else ...[
+                if (night.isNotEmpty)
+                  block([
+                    heading('Après le dernier train'),
+                    const SizedBox(height: 10),
+                    small(
+                      'Prochain trajet possible, Noctilien compris. Départ à pied à ${m["nightLeave"]}, arrivée prévue à ${m["nightArrive"]}. Horaires prévus, sans direct.',
+                    ),
+                    for (int i = 0; i < night.length; i++) ...[
+                      const Divider(height: 24),
+                      if (i > 0) small('Correspondance à ${night[i]["from"]}'),
+                      Text(
+                        '${night[i]["dep"]}    ${night[i]["line"]}   ${night[i]["from"]}',
+                        style: const TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      small('Direction ${night[i]["dir"]}'),
+                      Text('${night[i]["arr"]}    ${night[i]["to"]}'),
+                    ],
+                    if (night.last['to'] != home)
+                      small('Fin du trajet à pied jusqu’à $home.'),
+                  ]),
                 if (legs.isNotEmpty)
                   block([
                     heading('Dernier trajet théorique'),

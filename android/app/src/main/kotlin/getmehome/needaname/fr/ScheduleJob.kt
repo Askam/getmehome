@@ -73,7 +73,7 @@ class ScheduleJob : JobService() {
         }
         fun download(c:Context){
             val info=ByteArrayOutputStream()
-            read("v1/feed",4096,info)
+            read("v2/feed",4096,info)
             val json=JSONObject(info.toString("UTF-8"))
             val stamp=json.getLong("stamp")
             val length=json.getLong("bytes")
@@ -81,15 +81,15 @@ class ScheduleJob : JobService() {
             val old=Store.network(c)
             check(stamp in old.stamp..(now+300000L) && length in 1024L..32000000L)
             if(stamp>old.stamp){
-                val tmp=File(c.filesDir,"metro.tmp")
+                val tmp=File(c.filesDir,"network.tmp")
                 try{
                     val digest=MessageDigest.getInstance("SHA-256")
-                    java.security.DigestOutputStream(tmp.outputStream(),digest).use { read("v1/metro.gz",length,it) }
+                    java.security.DigestOutputStream(tmp.outputStream(),digest).use { read("v2/network.gz",length,it) }
                     val actual=digest.digest().joinToString(""){"%02x".format(it)}
                     check(tmp.length()==length && actual==json.getString("sha256"))
                     val updated=Network(tmp.inputStream(),Network.service(now))
                     check(updated.valid && updated.stamp==stamp)
-                    check(tmp.renameTo(File(c.filesDir,"metro.gz")))
+                    check(tmp.renameTo(File(c.filesDir,"network.gz")))
                     Store.data=updated
                 }finally{tmp.delete()}
             }else check(old.valid)
