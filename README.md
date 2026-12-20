@@ -1,6 +1,6 @@
-# Dernier Métro · GetMeHome 1.4.0
+# Dernier Métro · GetMeHome 1.5.0
 
-Android 7 et plus, versionCode 5, getmehome.needaname.fr. Les versions web et iOS restent les maquettes de la première version, identifiées comme démo.
+Android 7 et plus, versionCode 6, getmehome.needaname.fr. Les versions web et iOS restent les maquettes de la première version, identifiées comme démo.
 
 ## Sur Android
 

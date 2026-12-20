@@ -1,9 +1,10 @@
 <fr-FR>
-GetMeHome 1.4.0 ajoute le RER, le Transilien et le tramway.
+GetMeHome 1.5.0 : info trafic officielle et favoris.
 
-• Trajets combinés métro, RER, Transilien et tram, avec les correspondances entre gares voisines.
-• Après le dernier train, l’app propose le prochain trajet possible en bus de nuit Noctilien.
-• Widget plus compact : 4×2 par défaut, redimensionnable.
+• Perturbations IDFM sur ton trajet, avec un autre trajet si le tien est interrompu.
+• Alerte si ton dernier retour est compromis.
+• Destinations favorites, prochain trajet, départs précédent et suivant.
+• Le widget affiche l’heure du prochain train.
 
-Les horaires Noctilien sont prévisionnels, sans direct.
+Info trafic avec le direct activé.
 </fr-FR>
