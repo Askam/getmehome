@@ -10,7 +10,45 @@ internal object Traffic {
     private val pool=Executors.newFixedThreadPool(3)
     private data class Snapshot(val time:Long,val visits:List<Transit.Visit>,val error:String="")
     private val cache=ConcurrentHashMap<String,Snapshot>()
-    fun clear(){cache.clear()}
+    fun clear(){cache.clear();synchronized(this){newsAt=0L;newsTag="";newsBody=""}}
+    // Official disruptions: one shared copy on the relay, fetched here at most every 2 minutes.
+    private var newsAt=0L
+    private var newsTag=""
+    private var newsBody=""
+    private var newsValue:Disruptions?=null
+    @Synchronized fun news(c:Context):Disruptions{
+        if(!Store.prefs(c).getBoolean("online",false))return Disruptions.unavailable("disabled")
+        val now=System.currentTimeMillis()
+        newsValue?.let{ if(now-newsAt in 0L..110000L)return it }
+        val result=try{
+            val conn=URL(BASE+"v1/traffic").openConnection() as HttpsURLConnection
+            conn.connectTimeout=3000
+            conn.readTimeout=6000
+            conn.useCaches=false
+            conn.instanceFollowRedirects=false
+            conn.setRequestProperty("Accept","application/json")
+            if(newsTag.isNotEmpty())conn.setRequestProperty("If-None-Match",newsTag)
+            try{
+                when(conn.responseCode){
+                    200->{
+                        val body=conn.inputStream.bufferedReader().use{r->
+                            val b=StringBuilder();val buf=CharArray(8192)
+                            while(true){val n=r.read(buf);if(n<0)break;b.append(buf,0,n);check(b.length<2000000)}
+                            b.toString()
+                        }
+                        val parsed=Disruptions.parse(body)
+                        newsBody=body;newsTag=conn.getHeaderField("ETag")?:""
+                        parsed
+                    }
+                    304->Disruptions.parse(newsBody)
+                    429->Disruptions.unavailable("quota")
+                    else->Disruptions.unavailable("provider")
+                }
+            }finally{conn.disconnect()}
+        }catch(_:Exception){Disruptions.unavailable("provider")}
+        newsAt=now;newsValue=result
+        return result
+    }
     private fun query(id:String):Snapshot{
         val start=System.currentTimeMillis()
         return try{

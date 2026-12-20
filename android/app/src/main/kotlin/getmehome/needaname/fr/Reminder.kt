@@ -25,7 +25,7 @@ class Reminder:BroadcastReceiver() {
         private fun cancel(c:Context){
             val a=c.getSystemService(AlarmManager::class.java)
             for(action in listOf(FIRE,CHECK))a.cancel(intent(c,action,0))
-            Store.prefs(c).edit().remove("alarmDay").remove("scheduled").remove("warned").apply()
+            Store.prefs(c).edit().remove("alarmDay").remove("scheduled").remove("warned").remove("incidents").apply()
         }
         fun show(c:Context,id:Int,title:String,body:String){
             if(!notifications(c))return
@@ -84,6 +84,29 @@ class Reminder:BroadcastReceiver() {
             show(c,102,risk,"Prends un départ plus tôt si possible et vérifie ton trajet. Le rappel initial reste programmé.")
             p.edit().putString("warned",risk).apply()
         }
+        // Official disruption on the last way home: once per destination, incident and impact level.
+        fun incident(c:Context,m:Map<String,Any>){
+            val p=Store.prefs(c)
+            if(!p.contains("scheduled")||m["trafficStatus"]!="ok")return
+            val list=(m["disruptions"] as? List<*>)?.filterIsInstance<Map<*,*>>()
+                ?.filter{it["level"]=="blocked"||it["level"]=="warning"}.orEmpty()
+            if(list.isEmpty())return
+            val seen=p.getStringSet("incidents",emptySet())!!
+            val keys=list.map{"${m["homeId"]}|${it["id"]}|${it["level"]}"}
+            val fresh=list.filterIndexed{i,_->keys[i] !in seen}
+            if(fresh.isEmpty())return
+            val top=fresh.first()
+            val blocked=top["level"]=="blocked"
+            val what=(top["summary"] as? String).takeUnless{it.isNullOrEmpty()}?:top["title"]
+            val alt=(m["alternative"] as? Map<*,*>)?.let { a->
+                val legs=(a["legs"] as List<*>).filterIsInstance<Map<*,*>>()
+                "Autre trajet : "+legs.joinToString(" › "){it["line"].toString()}+", départ ${legs.first()["dep"]}, à pied avant ${a["leave"]}."
+            }?:(m["detour"] as? String)?:""
+            val until=(top["until"] as? String)?.let{" Fin annoncée : $it."}?:""
+            show(c,104,(if(blocked)"Dernier retour compromis · " else "Perturbation · ")+top["lines"],
+                "$what.$until $alt Source IDFM, mise à jour ${top["updated"]}. Le rappel initial reste programmé.".replace("..","."))
+            p.edit().putStringSet("incidents",seen+keys).apply()
+        }
     }
     override fun onReceive(c:Context,i:Intent){
         val p=Store.prefs(c)
@@ -103,6 +126,7 @@ class Reminder:BroadcastReceiver() {
                     val m=Store.report(c,checking=true)
                     if(p.getLong("scheduled",0)==at){
                         warn(c,m)
+                        incident(c,m)
                         if((m["risk"] as? String).isNullOrEmpty()&&(m["matched"]?:0)!=(m["legs"] as List<*>).size)
                             show(c,103,"Dernier métro · Trajet à vérifier","Direct incomplet. Vérifie les correspondances ou pars en avance. Rappel prévu à "+Network.date(at,"HH:mm")+".")
                     }

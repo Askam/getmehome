@@ -207,7 +207,93 @@ Future<void> night(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
 }
 
+// SIMULATED official disruption, as Disruptions.apply writes it into the report.
+Future<void> disrupted(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(360, 780);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  const channel = MethodChannel('fr.retours/metro');
+  Map<String, dynamic> leg(String line, String dep, String arr) => {
+    'from': 'République',
+    'to': 'Mairie de Montrouge',
+    'line': line,
+    'dir': 'Test',
+    'dep': dep,
+    'arr': arr,
+  };
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'enabled': true,
+          'configured': true,
+          'stations': [],
+          'homeId': 'home',
+          'fromId': 'from',
+          'home': 'Mairie de Montrouge',
+          'station': 'République',
+          'valid': true,
+          'day': '20261220',
+          'until': '20270116',
+          'now': '23:30',
+          'source': '20/12/2026',
+          'distance': -1,
+          'walk': 5,
+          'margin': 5,
+          'minutes': 63,
+          'safe': '00:33',
+          'leave': '00:38',
+          'legs': [leg('M4', '00:51', '01:11')],
+          'trafficInfo': 'Info trafic IDFM · 23:29',
+          'trafficStatus': 'ok',
+          'blocked': true,
+          'incident': 'Interruption M4 · Trafic interrompu',
+          'disruptions': [
+            {
+              'id': 'x',
+              'level': 'blocked',
+              'lines': 'M4',
+              'title': 'Métro 4 : trafic interrompu (simulé)',
+              'summary': 'Trafic interrompu',
+              'text': 'Message simulé.',
+              'updated': '20/12 23:20',
+              'until': '01:30',
+            },
+          ],
+          'alternative': {
+            'leave': '23:38',
+            'arrive': '00:20',
+            'nightService': false,
+            'legs': [leg('M8', '23:43', '00:20')],
+          },
+          'departures': [],
+        },
+      );
+  await tester.pumpWidget(const MaterialApp(home: LiveHome()));
+  await tester.pumpAndSettle();
+  expect(find.text('Trajet interrompu'), findsWidgets);
+  expect(
+    find.text('Interruption M4 · Trafic interrompu · Source IDFM'),
+    findsOneWidget,
+  );
+  final alt = find.text('Autre trajet · départ à pied avant 23:38');
+  await tester.scrollUntilVisible(
+    alt,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  expect(alt, findsOneWidget);
+  expect(find.text('Fin annoncée : 01:30', findRichText: true), findsNothing);
+  expect(
+    find.text('Mis à jour 20/12 23:20 · Fin annoncée : 01:30'),
+    findsOneWidget,
+  );
+  await tester.pumpWidget(const SizedBox());
+}
+
 void main() {
   testWidgets('Station maison et localisation via le canal Android', exercise);
   testWidgets('Bus de nuit après le dernier train', night);
+  testWidgets('Perturbation officielle et autre trajet', disrupted);
 }

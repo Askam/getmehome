@@ -408,6 +408,97 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
     ),
   );
   bool get ready => busy.isEmpty;
+
+  // Official IDFM disruptions placed on this journey by the Android engine.
+  List<Widget> incidents(List list) => [
+    for (final d in list) ...[
+      const Divider(height: 22),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            d['level'] == 'blocked'
+                ? Icons.block
+                : d['level'] == 'warning'
+                ? Icons.warning_amber_rounded
+                : Icons.info_outline,
+            color: d['level'] == 'info' ? muted : Colors.deepOrange,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${d["level"] == "blocked"
+                      ? "Interruption sur ton trajet"
+                      : d["level"] == "warning"
+                      ? "Perturbation possible"
+                      : "Information"} · ${d["lines"]}',
+                  style: const TextStyle(
+                    color: ink,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(d['title'] ?? ''),
+                if ((d['text'] ?? '') != '') small(d['text']),
+                small(
+                  [
+                    if ((d['updated'] ?? '') != '')
+                      'Mis à jour ${d["updated"]}',
+                    if (d['until'] != null) 'Fin annoncée : ${d["until"]}',
+                  ].join(' · '),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ],
+  ];
+
+  Widget? traffic(Map route, {bool last = false}) {
+    if (m['configured'] != true || route['trafficInfo'] == null) return null;
+    final list = route['disruptions'] as List? ?? [];
+    final alt = last ? route['alternative'] as Map? : null;
+    final altLegs = alt?['legs'] as List? ?? [];
+    return block([
+      heading(
+        route['blocked'] == true
+            ? 'Trajet interrompu'
+            : 'Info trafic officielle',
+      ),
+      small(route['trafficInfo']),
+      if (list.isEmpty)
+        small(
+          route['trafficStatus'] == 'ok'
+              ? 'Aucune perturbation signalée par IDFM sur ces lignes, ces stations et cet horaire.'
+              : 'Sans info trafic à jour, vérifie le trafic avant de partir.',
+        ),
+      ...incidents(list),
+      if (last && route['blocked'] == true) ...[
+        const Divider(height: 22),
+        if (altLegs.isNotEmpty) ...[
+          Text(
+            'Autre trajet · départ à pied avant ${alt!["leave"]}',
+            style: const TextStyle(color: ink, fontWeight: FontWeight.w800),
+          ),
+          for (final l in altLegs)
+            small(
+              '${l["dep"]}  ${l["line"]}  ${l["from"]} → ${l["to"]}  ${l["arr"]}',
+            ),
+          small(
+            alt['nightService'] == true
+                ? 'Calculé avec les horaires prévus, Noctilien compris, en évitant la section interrompue.'
+                : 'Calculé avec les horaires prévus, en évitant la section interrompue pendant la période annoncée.',
+          ),
+        ] else
+          small(route['detour'] ?? 'Aucune alternative fiable trouvée.'),
+      ],
+    ]);
+  }
+
   Widget setting(String key, String label, int max) {
     int v = m[key];
     return Row(
@@ -450,8 +541,11 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
     final risk = route['risk'] ?? '';
     final armed = m['enabled'] == true;
     final configured = m['configured'] == true;
+    final incident = route['incident'] ?? '';
     final title = risk != ''
         ? 'Trajet à risque'
+        : route['blocked'] == true
+        ? 'Trajet interrompu'
         : !valid
         ? 'Horaires indisponibles'
         : origin == ''
@@ -584,6 +678,8 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                         Text(
                           risk != ''
                               ? '$risk · Cherche un départ plus tôt.'
+                              : incident != ''
+                              ? '$incident · Source IDFM'
                               : browsing
                               ? route['missed'] == true
                                     ? 'Départ à pied dépassé'
@@ -698,7 +794,10 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                   ],
                   if (night.last['to'] != home)
                     small('Fin du trajet à pied jusqu’à $home.'),
+                  ...incidents(m['nightDisruptions'] as List? ?? []),
                 ]),
+              if (traffic(route, last: !browsing) != null)
+                traffic(route, last: !browsing)!,
               if (legs.isNotEmpty)
                 block([
                   heading(

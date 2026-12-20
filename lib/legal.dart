@@ -21,7 +21,7 @@ Le direct est facultatif et désactivé au départ. Si tu l’actives, l’app p
 
 Les fonctions demandées et la fourniture des horaires reposent sur l’exécution du service. La localisation et les consultations facultatives du direct reposent sur ton choix et ton consentement, révocables pour l’avenir. La prévention des abus repose sur notre intérêt légitime à protéger le service. Aucun identifiant publicitaire, outil de mesure d’audience ou profil commercial n’est utilisé par GetMeHome.
 
-Le serveur reçoit l’adresse IP nécessaire à la connexion. Le service utilise une empreinte temporaire de l’adresse pour limiter le débit par minute, sans journaliser les trajets. Les compteurs sont retirés après expiration au prochain nettoyage. Le cache de passages est commun par station, valable au plus 55 secondes. Les compteurs du quota fournisseur ne contiennent ni adresse IP ni station. Les données de trafic du téléphone sont temporaires. Aucune adresse précise de domicile n’est demandée.
+Le serveur reçoit l’adresse IP nécessaire à la connexion. Le service utilise une empreinte temporaire de l’adresse pour limiter le débit par minute, sans journaliser les trajets. Les compteurs sont retirés après expiration au prochain nettoyage. Le cache de passages est commun par station, valable au plus 55 secondes. Les compteurs du quota fournisseur ne contiennent ni adresse IP ni station. Les données de trafic du téléphone sont temporaires. L’info trafic officielle est une copie commune à tous les utilisateurs, rafraîchie au plus toutes les 2 minutes. Le téléphone la demande sans transmettre ni trajet ni station. Aucune adresse précise de domicile n’est demandée.
 
 L’hébergement est assuré par OVH pour needaname. Les accès techniques sont réservés aux personnes chargées du fonctionnement et de la sécurité. Les pages externes, dont celles de PRIM, appliquent leurs propres politiques lorsque tu les ouvres.
 
@@ -41,7 +41,7 @@ Vérifie le départ affiché si tu as changé de lieu. Le temps de marche est un
 
 ## Horaires, trafic et rappels
 
-Les horaires prévus peuvent changer. Le direct ne couvre pas tous les passages. Quand une prévision peut être associée à un départ, elle complète l’horaire prévu. Une correspondance signalée à risque mérite un départ plus tôt. Le calcul ne propose pas de nouvel itinéraire en temps réel. En cas d’incertitude, vérifie les informations du transporteur.
+Les horaires prévus peuvent changer. Le direct ne couvre pas tous les passages. Quand une prévision peut être associée à un départ, elle complète l’horaire prévu. Une correspondance signalée à risque mérite un départ plus tôt. Quand une perturbation officielle bloque le trajet, un autre trajet peut être proposé avec les horaires prévus, sans garantie qu’il soit praticable. En cas d’incertitude, vérifie les informations du transporteur.
 
 Le rappel est ponctuel. Son fonctionnement dépend notamment des autorisations, de l’heure du téléphone et des restrictions Android. Si le direct est activé suffisamment tôt, une vérification peut avoir lieu vingt minutes avant le rappel. Aucun suivi continu ni aucune arrivée à domicile ne sont garantis. Le service peut être indisponible pour maintenance ou faute de données ou de quota.
 
@@ -53,11 +53,15 @@ Pour signaler une erreur, indique la date, la ligne et la station à contact@nee
   ],
   'sources': [
     'Sources et licences',
-    r'''GetMeHome contient des informations issues des horaires prévus GTFS et des prochains passages d’Île-de-France Mobilités, sous Licence Mobilités de février 2021. Les données demeurent la propriété de leurs producteurs. Cette application est indépendante.
+    r'''GetMeHome contient des informations issues des horaires prévus GTFS et des prochains passages et des perturbations d’Île-de-France Mobilités, sous Licence Mobilités de février 2021. Les données demeurent la propriété de leurs producteurs. Cette application est indépendante.
 
 ## Horaires prévus
 
 L’extrait porte sur le métro, le RER, le Transilien, le tramway et les bus de nuit Noctilien franciliens. Le serveur sélectionne ces lignes, les courses, les arrêts, les correspondances et les jours de circulation dans le fichier régional. La date de publication du fichier utilisé figure dans l’application. L’extrait et la méthode de transformation sont accessibles gratuitement ci-dessous sous Licence Mobilités.
+
+## Info trafic
+
+Les perturbations officielles d’Île-de-France Mobilités sont rattachées au trajet sur l’appareil : ligne, stations, sens et horaire. Un trajet est signalé interrompu seulement si une perturbation bloquante couvre une station ou une section utilisée pendant le créneau. Sans info trafic récente, rien n’est présenté comme normal.
 
 ## Prochains passages
 

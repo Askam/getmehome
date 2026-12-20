@@ -66,18 +66,46 @@ internal object Store {
         result["dataset"]=n.stamp
         if(!checking)Reminder.sync(c,result,enable,force)
         if(!background)try{Traffic.refresh(c,result)}catch(_:Exception){result["traffic"]="Direct indisponible"}
+        // Official disruptions: in the foreground, or in the background when a reminder is set.
+        val news=disruptions(c,background)
+        if(news!=null)runCatching { incidents(c,n,result,news,detour=true) }
         if(!checking)Reminder.warn(c,result)
+        if(!checking)Reminder.incident(c,result)
         // The widget shows the next departure by default, also after a background refresh.
         if(!checking && p.getBoolean("near",true)){
             journey(c,result,"next",0,background)?.let { result["widgetJourney"]=it }
         }
         return result
     }
+    fun disruptions(c:Context,background:Boolean):Disruptions?{
+        val p=prefs(c)
+        if(!p.getBoolean("online",false)||(background&&!p.contains("scheduled")))return null
+        return Traffic.news(c)
+    }
+    // Places the disruptions on the route, and on the night way home if any.
+    // detour: look for another way when the route is really blocked.
+    fun incidents(c:Context,n:Network,m:MutableMap<String,Any>,news:Disruptions,detour:Boolean){
+        val now=System.currentTimeMillis()
+        val blocks=news.apply(n,m,now)
+        (m["night"] as? List<*>)?.let { night->
+            val route=mutableMapOf<String,Any>("legs" to night)
+            news.apply(n,route,now)
+            m["nightDisruptions"]=route["disruptions"]!!
+        }
+        if(!detour||m["blocked"]!=true)return
+        if(blocks.isEmpty()){m["detour"]="Info trafic trop ancienne pour chercher un autre trajet.";return}
+        val alt=n.avoid(m["fromId"] as String,m["homeId"] as String,Network.now(now),m["walk"] as Int,blocks)
+        if(alt==null)m["detour"]="Aucune alternative fiable trouvée avec les horaires prévus."
+        else m["alternative"]=alt
+    }
     fun journey(c:Context,m:Map<String,Any>,action:String,cursor:Int,background:Boolean=false):MutableMap<String,Any>? {
-        val route=network(c).journey(m["fromId"] as String,m["homeId"] as String,
+        val n=network(c)
+        val route=n.journey(m["fromId"] as String,m["homeId"] as String,
             Network.now(System.currentTimeMillis()),m["walk"] as Int,cursor,action,m["cursor"] as? Int ?: -1)
             ?:return null
         if(!background && route["nightService"]!=true)runCatching { Traffic.refresh(c,route) }
+        route["homeId"]=m["homeId"]!!;route["walk"]=m["walk"]!!
+        disruptions(c,background)?.let { news-> runCatching { incidents(c,n,route,news,detour=false) } }
         return route
     }
 }
@@ -257,6 +285,8 @@ class MetroWidget:AppWidgetProvider(){
         // The walk to the station is unknown: show train times, never a time to leave.
         val gone=first!=null && (first["startAt"] as? Long ?: 0L)<now
         val risk=route?.get("risk") as? String
+        val blocked=route?.get("blocked")==true
+        val incident=route?.get("incident") as? String ?: ""
         val valid=m["valid"]==true
         val nightLegs=(m["night"] as? List<*>)?.filterIsInstance<Map<*,*>>().orEmpty()
         val night=nightLegs.firstOrNull()
@@ -267,6 +297,7 @@ class MetroWidget:AppWidgetProvider(){
         val title=when {
             !risk.isNullOrEmpty()->"Trajet à risque"
             !valid->"Horaires à mettre à jour"
+            blocked->"Trajet interrompu"
             m["stale"]==true->"Horaires à vérifier"
             m["station"]==""->"Choisir le départ"
             m["home"]==""->"Choisir la destination"
@@ -280,9 +311,14 @@ class MetroWidget:AppWidgetProvider(){
         val detail=when {
             !risk.isNullOrEmpty()->risk
             !valid->"Ouvrir Dernier Métro"
+            blocked->incident+"\n"+((route?.get("alternative") as? Map<*,*>)?.let { a->
+                val l=(a["legs"] as List<*>).filterIsInstance<Map<*,*>>()
+                "Autre : "+path(l)+" · "+l.first()["dep"]
+            }?:route?.get("detour") as? String ?: "Source IDFM")
             afterLast->"Bus de nuit ${path(nightLegs)} → ${m["home"]} · arrivée ${m["nightArrive"]}"
             first!=null && !gone->"→ ${m["home"]} · arrivée ${legs.last()["arr"]}$estimate\n"+
                 when {
+                    incident.isNotEmpty()->incident
                     !near || last==null->path(legs)
                     last["startAt"]==first["startAt"]->"C’est le dernier départ"
                     else->"Dernier ${last["line"]} à ${last["dep"]}"

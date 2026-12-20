@@ -201,12 +201,35 @@ public final class Network {
         return m;
     }
     static class Leg {
-        int from,to,dep,arr;
+        int from,to,dep,arr,i,j;
         Trip trip;
         Leg next,prev;
         Leg(Trip t,int i,int j,Leg l){
-            trip=t;from=t.p[i]/4;to=t.p[j]/4;dep=t.p[i+2];arr=t.p[j+1];next=l;
+            trip=t;from=t.p[i]/4;to=t.p[j]/4;dep=t.p[i+2];arr=t.p[j+1];next=l;this.i=i;this.j=j;
         }
+    }
+    // Official disruption confirmed on part of a line, for the detour search only.
+    // stations==null: the whole line. cut: trains cannot run through these stations.
+    public static final class Block {
+        final String line;
+        final Set<Station> stations;
+        final boolean cut;
+        final long[][] periods;
+        Block(String line,Set<Station> stations,boolean cut,long[][] periods){
+            this.line=line;this.stations=stations;this.cut=cut;this.periods=periods;
+        }
+    }
+    private List<Block> blocks=Collections.emptyList();
+    private long base;
+    // 0: usable, 1: no boarding or alighting, 2: no running through.
+    private int state(Trip t,int j){
+        long at=base+1000L*t.p[j+2];
+        int s=0;
+        for(Block b:blocks){
+            if(!b.line.equals(t.line)||(b.stations!=null&&!b.stations.contains(stop[t.p[j]/4])))continue;
+            for(long[] p:b.periods)if(at>=p[0]&&at<=p[1]){s=Math.max(s,b.stations==null||b.cut?2:1);break;}
+        }
+        return s;
     }
     int change(int from,int to){
         return Math.max(30,transfer.getOrDefault(from*stop.length+to,from==to?60:300));
@@ -228,13 +251,16 @@ public final class Network {
                     if(limit>cutoff[i]){cutoff[i]=limit;onward[i]=best[j];}
                 }
             }
-            boolean changed=false;
+            boolean changed=false,any=!blocks.isEmpty();
             for(Trip t:trips){
                 if(t.night)continue;
                 int[] p=t.p;
                 int exit=-1;
                 for(int j=p.length-3;j>=0;j-=3){
                     int id=p[j]/4;
+                    int s=any?state(t,j):0;
+                    if(s==2){exit=-1;continue;}
+                    if(s==1)continue;
                     if(exit>=0&&(p[j]&1)==0&&(best[id]==null||best[id].dep<p[j+2])){
                         best[id]=new Leg(t,j,exit,onward[p[exit]/4]);changed=true;
                     }
@@ -277,13 +303,16 @@ public final class Network {
             }
             int[] reached=arrival.clone();
             Leg[] reachedVia=via.clone();
-            boolean changed=false;
+            boolean changed=false,any=!blocks.isEmpty();
             for(Trip t:trips){
                 int[] p=t.p;
                 if(!night && t.night)continue;
                 int board=-1;
                 for(int j=0;j<p.length;j+=3){
                     int id=p[j]/4;
+                    int s=any?state(t,j):0;
+                    if(s==2){board=-1;continue;}
+                    if(s==1)continue;
                     if(board>=0&&(p[j]&2)==0&&p[j+1]<reached[id]){
                         Leg l=new Leg(t,board,j,null);l.prev=before[p[board]/4];
                         reached[id]=p[j+1];reachedVia[id]=l;changed=true;
@@ -307,7 +336,7 @@ public final class Network {
         }
         Leg chain=null;
         for(Leg l=best;l!=null;l=l.prev){
-            Leg copy=new Leg(l.trip,0,0,chain);
+            Leg copy=new Leg(l.trip,l.i,l.j,chain);
             copy.from=l.from;copy.to=l.to;copy.dep=l.dep;copy.arr=l.arr;
             chain=copy;
         }
@@ -326,7 +355,7 @@ public final class Network {
         }
         return answer;
     }
-    public Map<String,Object> journey(String from,String dest,int now,int walk,int cursor,String action,int last){
+    public synchronized Map<String,Object> journey(String from,String dest,int now,int walk,int cursor,String action,int last){
         Station o=station(from),h=station(dest);
         if(!valid||o==null||h==null||o==h)return null;
         int ready=now+60*walk;
@@ -357,15 +386,18 @@ public final class Network {
     List<Map<String,Object>> describe(Leg first){
         List<Map<String,Object>> legs=new ArrayList<>();
         for(Leg l=first;l!=null;l=l.next){
+            // The stations of the whole run, to place official disruptions on it.
+            List<String> path=new ArrayList<>();
+            for(int k=0;k<l.trip.p.length;k+=3)path.add(stop[l.trip.p[k]/4].id);
             legs.add(map("from",stop[l.from].name,"to",stop[l.to].name,"line",l.trip.line,
-                "origin",stop[l.from].id,"end",stop[l.to].id,
+                "origin",stop[l.from].id,"end",stop[l.to].id,"path",path,"board",l.i/3,"alight",l.j/3,
                 "startAt",epoch(day,l.dep),"endAt",epoch(day,l.arr),
                 "transfer",l.next==null?0:change(l.to,l.next.from),
                 "dir",l.trip.dir,"dep",hm(l.dep),"arr",hm(l.arr)));
         }
         return legs;
     }
-    public Map<String,Object> report(String from,String dest,int now,int walk,int margin){
+    public synchronized Map<String,Object> report(String from,String dest,int now,int walk,int margin){
         Station o=station(from),h=station(dest);
         List<Map<String,Object>> legs=new ArrayList<>();
         Map<String,Object> result=map("day",day,"until",until,"valid",valid,"source",date(stamp,"dd/MM/yyyy HH:mm"),
@@ -392,5 +424,25 @@ public final class Network {
             }
         }
         return result;
+    }
+    // Detour around confirmed blocking disruptions, only during their periods.
+    // Latest departure first; once it is gone, the earliest arrival, Noctilien included.
+    public synchronized Map<String,Object> avoid(String from,String dest,int now,int walk,List<Block> avoided){
+        Station o=station(from),h=station(dest);
+        if(!valid||o==null||h==null||o==h||avoided.isEmpty())return null;
+        blocks=avoided;
+        base=epoch(day,12*3600)-12*3600*1000L;
+        try{
+            Leg first=last(o,h);
+            boolean night=false;
+            if(first==null||now+60*walk>first.dep){
+                first=next(o,h,now+60*walk);
+                night=true;
+            }
+            if(first==null)return null;
+            Leg end=first;while(end.next!=null)end=end.next;
+            return map("legs",describe(first),"leave",hm(leaveAt(first,o,walk)),
+                "arrive",hm(end.arr),"nightService",night);
+        }finally{blocks=Collections.emptyList();}
     }
 }
