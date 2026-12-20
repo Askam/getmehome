@@ -4,7 +4,11 @@ Android 7 et plus, versionCode 5, getmehome.needaname.fr. Les versions web et iO
 
 ## Sur Android
 
-Choisir la station maison et une station de départ. Le bouton de localisation cherche la station de métro, RER, Transilien ou tramway la plus proche à vol d’oiseau dans un rayon de 5 km. La précision dépend du signal et des permissions Android. Corriger le temps de marche et d’accès au quai si nécessaire. L’estimation initiale utilise une minute par 60 mètres et trois minutes pour le quai. La marge de sécurité s’ajoute à cette durée.
+Toucher le départ ou la destination dans le bandeau pour changer de station. Utiliser « Enregistrer la destination » pour créer un favori local, par exemple Maison ou Bureau. Choisir une autre destination conserve les favoris. La station maison de la version précédente devient le favori Maison.
+
+« Prochain trajet » recherche une arrivée au plus tôt en tenant compte de la marche. « Dernier trajet » calcule le dernier départ ferroviaire ou en tram. Les flèches permettent de consulter un départ antérieur ou ultérieur pendant le même service. Le rappel reste lié au dernier trajet vers la destination active. Le widget alterne entre le prochain trajet et le dernier départ.
+
+ Le bouton de localisation cherche la station de métro, RER, Transilien ou tramway la plus proche à vol d’oiseau dans un rayon de 5 km. La précision dépend du signal et des permissions Android. Corriger le temps de marche et d’accès au quai si nécessaire. L’estimation initiale utilise une minute par 60 mètres et trois minutes pour le quai. La marge de sécurité s’ajoute à cette durée.
 
 L’actualisation dans l’application redemande une position si le départ vient du GPS. Avec un départ manuel, elle conserve ce choix. Le widget actualise les horaires de la station enregistrée, sans localisation en arrière-plan. Toucher le titre du widget pour rouvrir l’application. Une station peut être supprimée en ouvrant sa fiche puis en choisissant « Effacer cette station ».
 
@@ -18,7 +22,7 @@ Le menu Informations contient la politique de confidentialité, les conditions d
 
 Le direct est facultatif. Pour l’activer, toucher « Activer le direct ». L’app envoie les identifiants des stations de départ et de correspondance au serveur sans la position GPS. La clé PRIM reste sur le serveur. L’ancienne clé locale chiffrée est retirée à l’ouverture. Aucun appel de l’app n’utilise une clé personnelle.
 
-L’app filtre les estimations vieilles de plus de deux minutes. L’association au trajet exige une ligne et une direction concordantes et une heure théorique à 30 secondes près, sans ambiguïté. Une estimation seule peut apparaître dans Passages sans être associée au dernier train. Le calcul du risque reporte le retard au départ sur l’arrivée théorique et compare celle-ci au délai minimal de correspondance. Cela reste une estimation. L’itinéraire théorique ne fait pas l’objet d’un recalcul dynamique.
+L’app filtre les estimations vieilles de plus de deux minutes. L’association au trajet exige une ligne et une direction concordantes et une heure théorique à 30 secondes près, sans ambiguïté. Seules les prévisions associées aux étapes du trajet sont affichées. Sans correspondance fiable, les horaires restent prévisionnels. Le calcul du risque reporte le retard au départ sur l’arrivée théorique et compare celle-ci au délai minimal de correspondance. Cela reste une estimation. L’itinéraire théorique ne fait pas l’objet d’un recalcul dynamique.
 
 Lorsque le direct et le rappel sont activés assez tôt, un contrôle supplémentaire est programmé 20 minutes avant le rappel. Un risque identifié ou des informations incomplètes peuvent déclencher une notification anticipée. Il n’y a pas de surveillance permanente en arrière-plan. Un incident survenu après la vérification peut être manqué. Prévoir un train antérieur dès qu’une correspondance est critique.
 

@@ -52,6 +52,8 @@ internal object Store {
         val result=n.report(from,home,Network.now(System.currentTimeMillis()),walk,margin)
         result["fromId"]=from
         result["homeId"]=home
+        result["favorites"]=p.all.filterKeys { it.startsWith("favorite:") }
+            .mapKeys { it.key.removePrefix("favorite:") }
         result["walk"]=walk
         result["margin"]=margin
         result["distance"]=p.getInt("distance",-1)
@@ -65,7 +67,17 @@ internal object Store {
         if(!checking)Reminder.sync(c,result,enable,force)
         if(!background)try{Traffic.refresh(c,result)}catch(_:Exception){result["traffic"]="Direct indisponible"}
         if(!checking)Reminder.warn(c,result)
+        if(!background && !checking && p.getBoolean("near",false)){
+            journey(c,result,"next",0)?.let { result["widgetJourney"]=it }
+        }
         return result
+    }
+    fun journey(c:Context,m:Map<String,Any>,action:String,cursor:Int):MutableMap<String,Any>? {
+        val route=network(c).journey(m["fromId"] as String,m["homeId"] as String,
+            Network.now(System.currentTimeMillis()),m["walk"] as Int,cursor,action,m["cursor"] as? Int ?: -1)
+            ?:return null
+        if(route["nightService"]!=true)runCatching { Traffic.refresh(c,route) }
+        return route
     }
 }
 
@@ -79,6 +91,11 @@ class MainActivity: FlutterActivity(), LocationListener {
         super.configureFlutterEngine(engine)
         val app=applicationContext
         val pref=Store.prefs(app)
+        if(!pref.contains("favoritesMigrated")){
+            val edit=pref.edit().putBoolean("favoritesMigrated",true)
+            pref.getString("home","")?.takeIf{it.isNotBlank()}?.let{edit.putString("favorite:Maison",it)}
+            edit.apply()
+        }
         if(pref.contains("protectedKey")){
             pref.edit().remove("protectedKey").apply()
             runCatching { java.security.KeyStore.getInstance("AndroidKeyStore").apply {load(null);deleteEntry("metro.prim")} }
@@ -134,9 +151,13 @@ class MainActivity: FlutterActivity(), LocationListener {
                         call.argument<String>("home")?.let{e.putString("home",it)}
                         call.argument<Int>("walk")?.let{e.putInt("walk",it.coerceIn(0,120))}
                         call.argument<Int>("margin")?.let{e.putInt("margin",it.coerceIn(0,30))}
+                        call.argument<String>("favorite")?.trim()?.takeIf{it.isNotEmpty()}?.let { name ->
+                            val id=call.argument<String>("stationId").orEmpty()
+                            if(id.isEmpty())e.remove("favorite:$name") else e.putString("favorite:$name",id)
+                        }
                         e.apply()
                     }
-                    send(result,call.method=="init")
+                    send(result,call.method=="init",action=call.argument<String>("action"),cursor=call.argument<Int>("cursor")?:0)
                 }
                 else->result.notImplemented()
             }
@@ -152,11 +173,16 @@ class MainActivity: FlutterActivity(), LocationListener {
             r.error("exact","Autorise « Alarmes et rappels », puis réactive le rappel ici.",null)
         }else send(r,enable=true)
     }
-    private fun send(r:MethodChannel.Result,all:Boolean=false,loc:Location?=null,enable:Boolean?=null,force:Boolean=false){
+    private fun send(r:MethodChannel.Result,all:Boolean=false,loc:Location?=null,enable:Boolean?=null,force:Boolean=false,action:String?=null,cursor:Int=0){
         val c=applicationContext
         Store.worker.execute {
             try {
                 val m=Store.report(c,loc,all,enable,force=force)
+                if(action!=null){
+                    val route=if(action=="next"&&m.containsKey("widgetJourney"))m["widgetJourney"]
+                        else Store.journey(c,m,action,cursor)
+                    if(route!=null)m["journey"]=route
+                }
                 handler.post{ r.success(m) }
                 runCatching { MetroWidget().render(c,m) }
             }catch(_:Exception){
@@ -222,30 +248,29 @@ class MetroWidget:AppWidgetProvider(){
     fun render(c:Context,m:Map<String,Any>){
         val v=RemoteViews(c.packageName,R.layout.metro)
         val near=Store.prefs(c).getBoolean("near",false)
-        val legs=m["legs"] as List<*>
-        val first=legs.firstOrNull() as? Map<*,*>
-        val deps=(m["departures"] as List<*>).filterIsInstance<Map<*,*>>()
-        val dep=deps.firstOrNull{it["dir"]=="${first?.get("line")} · ${first?.get("dir")}"}?:deps.firstOrNull()
+        val route=if(near)m["widgetJourney"] as? Map<*,*> else m
+        val first=(route?.get("legs") as? List<*>)?.firstOrNull() as? Map<*,*>
+        val risk=route?.get("risk") as? String
         val valid=m["valid"]==true
         val night=(m["night"] as? List<*>)?.filterIsInstance<Map<*,*>>()?.firstOrNull()
-        val afterLast=night!=null && (first==null || m["missed"]==true)
+        val afterLast=!near && night!=null && (first==null || m["missed"]==true)
         val title=when {
-            !(m["risk"] as? String).isNullOrEmpty()->"Trajet à risque"
+            !risk.isNullOrEmpty()->"Trajet à risque"
             !valid->"Horaires à mettre à jour"
             m["stale"]==true->"Horaires à vérifier"
             m["station"]==""->"Choisir le départ"
-            near->dep?.get("next")?:"Aucun départ"
-            m["home"]==""->"Choisir la maison"
+            m["home"]==""->"Choisir la destination"
             m["station"]==m["home"]->"Déjà à destination"
+            near && first!=null->"${first["line"]} · ${first["dep"]}"
             afterLast->"Nuit · partir à ${m["nightLeave"]}"
             first==null->"Aucun trajet trouvé"
             m["missed"]==true->"Départ conseillé passé"
             else->"Partir à ${m["safe"]}"
         }
         val detail=when {
-            !(m["risk"] as? String).isNullOrEmpty()->m["risk"].toString()
+            !risk.isNullOrEmpty()->risk
             !valid->"Ouvrir Dernier Métro"
-            near && dep!=null->"${dep["dir"]} · Dernier ${dep["last"]}"
+            near && first!=null->"→ ${m["home"]} · ${first["estimate"]?:"Horaire prévu"}"
             afterLast->"${night!!["line"]} à ${night["dep"]} · arrivée ${m["nightArrive"]}"
             first!=null->"${first["line"]} à ${first["dep"]} → ${m["home"]}"
             else->"Toucher pour configurer"
@@ -253,7 +278,7 @@ class MetroWidget:AppWidgetProvider(){
         v.setTextViewText(R.id.header,"${m["station"]}  ·  Prévu · MAJ ${Network.date(System.currentTimeMillis(),"dd/MM HH:mm")}")
         v.setTextViewText(R.id.headline,title.toString())
         v.setTextViewText(R.id.detail,detail)
-        v.setTextViewText(R.id.mode,if(near)"Retour" else "À proximité")
+        v.setTextViewText(R.id.mode,if(near)"Dernier" else "Prochain")
         fun tap(action:String)=PendingIntent.getBroadcast(c,0,Intent(c,MetroWidget::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         v.setOnClickPendingIntent(R.id.step,tap("getmehome.needaname.fr.REFRESH"))
         v.setOnClickPendingIntent(R.id.mode,tap("getmehome.needaname.fr.MODE"))

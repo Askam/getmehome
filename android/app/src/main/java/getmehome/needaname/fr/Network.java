@@ -250,18 +250,23 @@ public final class Network {
     // Forward search: earliest arrival home when leaving the origin at "start",
     // Noctilien included. Used once the last metro, train or tram is gone.
     Leg next(Station origin,Station home,int start){
+        return next(origin,home,start,start,Integer.MAX_VALUE,true);
+    }
+    // Only the first boarding is constrained. Transfers may occur after the window.
+    Leg next(Station origin,Station home,int start,int minDeparture,int beforeDeparture,boolean night){
+
         if(origin==home||origin==null||home==null)return null;
         int n=stop.length,never=Integer.MAX_VALUE;
         int[] arrival=new int[n];
         Leg[] via=new Leg[n];
         Arrays.fill(arrival,never);
-        for(int round=0;round<5;round++){
+        for(int round=0;round<6;round++){
             int[] ready=new int[n];
             Leg[] before=new Leg[n];
             Arrays.fill(ready,never);
             for(int i:origin.platforms){
                 ready[i]=Math.min(ready[i],start);
-                for(int j:near[i])if(stop[j]!=origin)ready[j]=Math.min(ready[j],start+change(i,j));
+                if(night)for(int j:near[i])if(stop[j]!=origin)ready[j]=Math.min(ready[j],start+change(i,j));
             }
             for(int i=0;i<n;i++){
                 if(via[i]==null)continue;
@@ -275,6 +280,7 @@ public final class Network {
             boolean changed=false;
             for(Trip t:trips){
                 int[] p=t.p;
+                if(!night && t.night)continue;
                 int board=-1;
                 for(int j=0;j<p.length;j+=3){
                     int id=p[j]/4;
@@ -282,7 +288,8 @@ public final class Network {
                         Leg l=new Leg(t,board,j,null);l.prev=before[p[board]/4];
                         reached[id]=p[j+1];reachedVia[id]=l;changed=true;
                     }
-                    if(board<0&&(p[j]&1)==0&&ready[id]!=never&&p[j+2]>=ready[id])board=j;
+                    if(board<0&&(p[j]&1)==0&&ready[id]!=never&&p[j+2]>=ready[id]
+                        &&(before[id]!=null||(p[j+2]>=minDeparture&&p[j+2]<beforeDeparture)))board=j;
                 }
             }
             arrival=reached;via=reachedVia;
@@ -295,7 +302,7 @@ public final class Network {
             if(via[i]==null)continue;
             int t=never;
             if(stop[i]==home)t=arrival[i];
-            else for(int j:near[i])if(stop[j]==home)t=Math.min(t,arrival[i]+change(i,j));
+            else if(night)for(int j:near[i])if(stop[j]==home)t=Math.min(t,arrival[i]+change(i,j));
             if(t<when){when=t;best=via[i];}
         }
         Leg chain=null;
@@ -305,6 +312,47 @@ public final class Network {
             chain=copy;
         }
         return chain;
+    }
+    // Search backwards only on an explicit previous request. With a fixed upper
+    // bound, feasibility is monotone as the earliest allowed departure advances.
+    Leg previous(Station o,Station h,int before,boolean night){
+        int lo=0,hi=before;
+        Leg answer=null;
+        while(lo<hi){
+            int mid=(lo+hi)>>>1;
+            Leg found=next(o,h,0,mid,before,night);
+            if(found==null)hi=mid;
+            else { answer=found;lo=found.dep+1; }
+        }
+        return answer;
+    }
+    public Map<String,Object> journey(String from,String dest,int now,int walk,int cursor,String action,int last){
+        Station o=station(from),h=station(dest);
+        if(!valid||o==null||h==null||o==h)return null;
+        int ready=now+60*walk;
+        boolean back="previous".equals(action);
+        int start="next".equals(action)?ready:cursor+("following".equals(action)?1:0);
+        boolean night=(back?cursor-1:start)>last;
+        Leg first;
+        if(back){
+            first=previous(o,h,cursor,night);
+        }else{
+            int end="selected".equals(action)?start+1:Integer.MAX_VALUE;
+            first=next(o,h,"next".equals(action)?ready:0,start,end,night);
+        }
+        if(first==null)return null;
+        int leave=leaveAt(first,o,walk);
+        return map("legs",describe(first),"cursor",first.dep,"leave",hm(leave),
+            "missed",now>leave,"nightService",night,"station",o.name,"fromId",from,"valid",true);
+    }
+    int leaveAt(Leg first,Station origin,int walk){
+        int access=0;
+        if(stop[first.from]!=origin){
+            access=Integer.MAX_VALUE;
+            for(int i:origin.platforms)for(int j:near[i])if(j==first.from)access=Math.min(access,change(i,j));
+            if(access==Integer.MAX_VALUE)throw new IllegalStateException("Missing walking connection");
+        }
+        return first.dep-60*walk-access;
     }
     List<Map<String,Object>> describe(Leg first){
         List<Map<String,Object>> legs=new ArrayList<>();
@@ -319,29 +367,13 @@ public final class Network {
     }
     public Map<String,Object> report(String from,String dest,int now,int walk,int margin){
         Station o=station(from),h=station(dest);
-        List<Map<String,Object>> departures=new ArrayList<>(),legs=new ArrayList<>();
+        List<Map<String,Object>> legs=new ArrayList<>();
         Map<String,Object> result=map("day",day,"until",until,"valid",valid,"source",date(stamp,"dd/MM/yyyy HH:mm"),
-            "now",hm(now),"departures",departures,"legs",legs,"station",o==null?"":o.name,"home",h==null?"":h.name);
+            "now",hm(now),"legs",legs,"station",o==null?"":o.name,"home",h==null?"":h.name);
         if(!valid||o==null)return result;
-        Map<String,List<Integer>> times=new TreeMap<>();
-        for(Trip t:trips){
-            for(int j=0;j<t.p.length-3;j+=3){
-                int id=t.p[j]/4;
-                if(stop[id]==o&&(t.p[j]&1)==0){
-                    String key=t.line+" · "+(t.dir.isEmpty()?stop[t.p[t.p.length-3]/4].name:t.dir);
-                    times.computeIfAbsent(key,k->new ArrayList<>()).add(t.p[j+2]);
-                }
-            }
-        }
-        for(String k:times.keySet()){
-            List<Integer> a=times.get(k);Collections.sort(a);
-            String next="";
-            int n=0;
-            for(int t:a)if(t>=now&&n++<2)next+=(next.isEmpty()?"":"  ·  ")+hm(t);
-            departures.add(map("dir",k,"next",next.isEmpty()?"Service terminé":next,"last",hm(a.get(a.size()-1))));
-        }
         Leg first=last(o,h);
         if(first!=null){
+            result.put("cursor",first.dep);
             int leave=first.dep-60*walk,safe=leave-60*margin;
             result.put("alarmAt",epoch(day,safe-safe%60));
             result.put("limitAt",epoch(day,leave));
@@ -354,7 +386,7 @@ public final class Network {
             Leg night=next(o,h,now+60*walk);
             if(night!=null){
                 result.put("night",describe(night));
-                result.put("nightLeave",hm(night.dep-60*walk));
+                result.put("nightLeave",hm(leaveAt(night,o,walk)));
                 Leg end=night;while(end.next!=null)end=end.next;
                 result.put("nightArrive",hm(end.arr));
             }

@@ -21,8 +21,11 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
   Map m = {};
   List stations = [];
   String busy = '', error = '';
-  bool near = false, active = true;
+  bool active = true;
+  String mode = 'last';
+  int revision = 0;
   late final Timer timer;
+  final scroll = ScrollController();
 
   @override
   void initState() {
@@ -43,12 +46,21 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
   @override
   void dispose() {
     timer.cancel();
+    scroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   Future<void> load(String method, {Map? args, bool quiet = false}) async {
     if (busy.isNotEmpty) return;
+    final ticket = ++revision;
+    final action = args?['action'] ?? mode;
+    if (method == 'report') {
+      args = {
+        if (action != 'last') 'action': action,
+        'cursor': m['journey']?['cursor'] ?? m['cursor'] ?? 0,
+      };
+    }
     if (!quiet) {
       setState(() {
         busy = method;
@@ -57,8 +69,40 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
     }
     try {
       final data = await bridge.invokeMapMethod(method, args);
-      if (!mounted || data == null || quiet && busy.isNotEmpty) return;
+      if (!mounted || data == null || ticket != revision) return;
+      if (method == 'report' &&
+          action != 'last' &&
+          data['journey'] == null &&
+          !quiet) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Aucun trajet disponible dans ce sens pour ce service.',
+            ),
+          ),
+        );
+        return;
+      }
+      final keep =
+          method != 'report' &&
+          mode != 'last' &&
+          data['homeId'] == m['homeId'] &&
+          data['fromId'] == m['fromId'] &&
+          data['day'] == m['day'];
+      if (keep) {
+        final refreshed = await bridge.invokeMapMethod('report', {
+          'action': mode,
+          'cursor': m['journey']?['cursor'] ?? 0,
+        });
+        if (!mounted || ticket != revision) return;
+        if (refreshed != null) data.addAll(refreshed);
+      }
       setState(() {
+        mode = data['journey'] == null
+            ? 'last'
+            : action == 'next'
+            ? 'next'
+            : 'selected';
         final changed = m['dataset'] != null && m['dataset'] != data['dataset'];
         if (changed && data['stations'] == null) {
           scheduleMicrotask(() {
@@ -68,6 +112,14 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
         m = data;
         if (data['stations'] != null) stations = data['stations'];
       });
+      if (!quiet &&
+          scroll.hasClients &&
+          (method == 'locate' ||
+              method == 'report' ||
+              args?['home'] != null ||
+              args?['from'] != null)) {
+        scroll.jumpTo(0);
+      }
       if (method == 'update' && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Horaires vérifiés et enregistrés.')),
@@ -176,6 +228,56 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
     await load('online', args: {'enabled': on});
   }
 
+  Future<void> favorite() async {
+    String value = '';
+    final names = m['favorites'] as Map? ?? {};
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text('Enregistrer ${m["home"]}'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!names.containsKey('Maison'))
+                ActionChip(
+                  label: const Text('Maison'),
+                  onPressed: () => Navigator.pop(ctx, 'Maison'),
+                ),
+              TextField(
+                autofocus: true,
+                maxLength: 32,
+                decoration: const InputDecoration(
+                  labelText: 'Nom du favori',
+                  hintText: 'Maison, Bureau…',
+                ),
+                onChanged: (v) => update(() => value = v.trim()),
+              ),
+              if (names.containsKey(value))
+                Text('Remplacer « $value » par cette destination ?'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: value.isEmpty ? null : () => Navigator.pop(ctx, value),
+              child: Text(
+                names.containsKey(value) ? 'Remplacer' : 'Enregistrer',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (name != null && mounted) {
+      await load('save', args: {'favorite': name, 'stationId': m['homeId']});
+    }
+  }
+
   Future<void> pick(String key) async {
     String query = '';
     final id = await showModalBottomSheet<String>(
@@ -200,7 +302,7 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                   children: [
                     Expanded(
                       child: Text(
-                        key == 'home' ? 'Station maison' : 'Station de départ',
+                        key == 'home' ? 'Destination' : 'Station de départ',
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -332,16 +434,20 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
       '${day.substring(6)}/${day.substring(4, 6)}/${day.substring(0, 4)}';
   @override
   Widget build(BuildContext context) {
-    final legs = m['legs'] as List? ?? [];
+    final Map route = m['journey'] ?? m;
+    final favorites = m['favorites'] as Map? ?? {};
+    final browsing = mode != 'last';
+    final legs = route['legs'] as List? ?? [];
     // After the last metro, RER or tram: next way home, Noctilien included.
     final night = m['night'] as List? ?? [];
-    final afterLast = night.isNotEmpty && (legs.isEmpty || m['missed'] == true);
-    final deps = m['departures'] as List? ?? [];
+    final afterLast =
+        !browsing && night.isNotEmpty && (legs.isEmpty || m['missed'] == true);
+
     final origin = m['station'] ?? '', home = m['home'] ?? '';
     final valid = m['valid'] == true;
     final minutes = m['minutes'] ?? 0;
-    final board = m['board'] as List? ?? [];
-    final risk = m['risk'] ?? '';
+
+    final risk = route['risk'] ?? '';
     final armed = m['enabled'] == true;
     final configured = m['configured'] == true;
     final title = risk != ''
@@ -351,9 +457,11 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
         : origin == ''
         ? 'D’où pars-tu ?'
         : home == ''
-        ? 'Où rentres-tu ?'
-        : home == origin
+        ? 'Où vas-tu ?'
+        : m['homeId'] == m['fromId']
         ? 'Tu es à destination'
+        : browsing && legs.isNotEmpty
+        ? '${legs.first["dep"]} → ${legs.last["arr"]}'
         : afterLast
         ? 'Bus de nuit à ${night.first["dep"]}'
         : legs.isEmpty
@@ -368,6 +476,7 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
     return Scaffold(
       body: SafeArea(
         child: ListView(
+          controller: scroll,
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
           children: [
             Row(
@@ -435,14 +544,31 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          home == ''
-                              ? 'RETOUR À LA MAISON'
-                              : 'Maison  ·  $home',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: ready ? () => pick('from') : null,
+                              icon: const Icon(Icons.trip_origin, size: 17),
+                              label: Text(origin == '' ? 'Départ' : origin),
+                            ),
+                            const Icon(
+                              Icons.arrow_forward,
+                              color: Colors.white,
+                              size: 17,
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: ready ? () => pick('home') : null,
+                              icon: const Icon(Icons.place_outlined, size: 17),
+                              label: Text(home == '' ? 'Destination' : home),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -458,6 +584,10 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                         Text(
                           risk != ''
                               ? '$risk · Cherche un départ plus tôt.'
+                              : browsing
+                              ? route['missed'] == true
+                                    ? 'Départ à pied dépassé'
+                                    : 'Départ à pied au plus tard à ${route["leave"]}'
                               : afterLast
                               ? 'Dernier train passé · Pars à ${m["nightLeave"]}   ·   Arrivée ${m["nightArrive"]}'
                               : legs.isNotEmpty
@@ -472,7 +602,218 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              if (favorites.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final entry in favorites.entries)
+                      InputChip(
+                        label: Text(entry.key),
+                        selected: m['homeId'] == entry.value,
+                        onPressed: ready
+                            ? () => load('save', args: {'home': entry.value})
+                            : null,
+                        onDeleted: ready
+                            ? () => load(
+                                'save',
+                                args: {'favorite': entry.key, 'stationId': ''},
+                              )
+                            : null,
+                      ),
+                  ],
+                ),
+              if (origin != '' &&
+                  home != '' &&
+                  valid &&
+                  m['fromId'] != m['homeId'])
+                block([
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    emptySelectionAllowed: true,
+                    segments: const [
+                      ButtonSegment(
+                        value: 'next',
+                        label: Text('Prochain trajet'),
+                      ),
+                      ButtonSegment(
+                        value: 'last',
+                        label: Text('Dernier trajet'),
+                      ),
+                    ],
+                    selected: mode == 'selected' ? <String>{} : {mode},
+                    onSelectionChanged: !ready
+                        ? null
+                        : (v) {
+                            if (v.isNotEmpty) {
+                              load('report', args: {'action': v.first});
+                            }
+                          },
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: TextButton(
+                          onPressed: ready && route['cursor'] != null
+                              ? () =>
+                                    load('report', args: {'action': 'previous'})
+                              : null,
+                          child: const Text('‹ Précédent'),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: ready && route['cursor'] != null
+                              ? () => load(
+                                  'report',
+                                  args: {'action': 'following'},
+                                )
+                              : null,
+                          child: const Text('Suivant ›'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ]),
+              if (!browsing && night.isNotEmpty)
+                block([
+                  heading('Après le dernier train'),
+                  const SizedBox(height: 10),
+                  small(
+                    'Prochain trajet possible, Noctilien compris. Départ à pied à ${m["nightLeave"]}, arrivée prévue à ${m["nightArrive"]}. Horaires prévus, sans direct.',
+                  ),
+                  for (int i = 0; i < night.length; i++) ...[
+                    const Divider(height: 24),
+                    if (i > 0) small('Correspondance à ${night[i]["from"]}'),
+                    Text(
+                      '${night[i]["dep"]}    ${night[i]["line"]}   ${night[i]["from"]}',
+                      style: const TextStyle(
+                        color: ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    small('Direction ${night[i]["dir"]}'),
+                    Text('${night[i]["arr"]}    ${night[i]["to"]}'),
+                  ],
+                  if (night.last['to'] != home)
+                    small('Fin du trajet à pied jusqu’à $home.'),
+                ]),
               if (legs.isNotEmpty)
+                block([
+                  heading(
+                    browsing
+                        ? mode == 'next'
+                              ? 'Prochain trajet'
+                              : 'Trajet sélectionné'
+                        : 'Dernier trajet théorique',
+                  ),
+                  const SizedBox(height: 10),
+                  small(
+                    'Départ à pied au plus tard à ${route["leave"]} selon la marche indiquée.',
+                  ),
+                  for (int i = 0; i < legs.length; i++) ...[
+                    const Divider(height: 24),
+                    if (i > 0) small('Correspondance à ${legs[i]["from"]}'),
+                    Text(
+                      '${legs[i]["dep"]}    ${legs[i]["line"]}   ${legs[i]["from"]}',
+                      style: const TextStyle(
+                        color: ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    small('Direction ${legs[i]["dir"]}'),
+                    if (configured)
+                      Text(
+                        legs[i]["estimate"] == null
+                            ? route['nightService'] == true
+                                  ? 'Horaire prévu · service de nuit'
+                                  : 'Horaire prévu · pas de prévision récente associée'
+                            : 'PRIM · ${legs[i]["estimate"]}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    Text('${legs[i]["arr"]}    ${legs[i]["to"]}'),
+                  ],
+                  if (legs.last['to'] != home)
+                    small('Fin du trajet à pied jusqu’à $home.'),
+                ]),
+              block([
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.home_outlined),
+                  title: Text(home == '' ? 'Choisir la destination' : home),
+                  subtitle: const Text('Destination'),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: ready ? () => pick('home') : null,
+                ),
+                if (home != '')
+                  TextButton.icon(
+                    onPressed: ready ? favorite : null,
+                    icon: const Icon(Icons.star_outline),
+                    label: const Text('Enregistrer la destination'),
+                  ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.trip_origin),
+                  title: Text(
+                    origin == '' ? 'Choisir le départ sans GPS' : origin,
+                  ),
+                  subtitle: const Text('Départ'),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: ready ? () => pick('from') : null,
+                ),
+                OutlinedButton.icon(
+                  onPressed: ready ? () => load('locate') : null,
+                  icon: const Icon(Icons.my_location),
+                  label: const Text('Trouver la station la plus proche'),
+                ),
+                if (m['distance'] >= 0)
+                  small(
+                    'Position du ${m["located"]} · ${m["distance"]} m à vol d’oiseau · précision ±${m["accuracy"]} m. Vérifie la station et la marche.',
+                  ),
+                small(
+                  'Sans GPS, choisis ton départ dans la liste. La dernière station sélectionnée reste enregistrée.',
+                ),
+              ]),
+              const SizedBox(height: 12),
+              block([
+                heading(
+                  route['nightService'] == true
+                      ? 'Service de nuit · horaires prévus'
+                      : configured
+                      ? route['traffic'] ?? 'Trafic PRIM'
+                      : 'Direct désactivé',
+                ),
+                if (!configured)
+                  small(
+                    'Horaires théoriques uniquement. Un retard peut faire manquer une correspondance.',
+                  ),
+                if (configured &&
+                    legs.isNotEmpty &&
+                    route['nightService'] != true) ...[
+                  small(
+                    'Départs avec prévision associée · ${route["matched"] ?? 0}/${legs.length}.',
+                  ),
+                  if ((route['matched'] ?? 0) < legs.length)
+                    small(
+                      'Les prévisions arrivent à l’approche du départ. Pour les étapes sans prévision, vérifie le trafic avant de partir.',
+                    ),
+                  if (armed)
+                    small(
+                      'Si le rappel est activé assez tôt, le trafic sera vérifié 20 min avant celui-ci.',
+                    ),
+                ],
+                small('Un retard annoncé ne repousse jamais ton rappel.'),
+                TextButton(
+                  onPressed: ready ? configure : null,
+                  child: Text(
+                    configured ? 'Désactiver le direct' : 'Activer le direct',
+                  ),
+                ),
+              ]),
+              if ((m['legs'] as List).isNotEmpty)
                 block([
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
@@ -493,7 +834,7 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                         : null,
                   ),
                   small(
-                    'Pour ce trajet uniquement · ${m["walk"]} min de marche + ${m["margin"]} min de marge. Ajustable plus bas.',
+                    'Pour le dernier trajet uniquement · ${m["walk"]} min de marche + ${m["margin"]} min de marge. Ajustable plus bas.',
                   ),
                   if (m['alarmError'] != null)
                     Text(
@@ -529,173 +870,13 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                   child: const Text('Mettre à jour les horaires'),
                 ),
               block([
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.home_outlined),
-                  title: Text(home == '' ? 'Choisir ma station maison' : home),
-                  subtitle: const Text('Maison'),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: ready ? () => pick('home') : null,
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.trip_origin),
-                  title: Text(
-                    origin == '' ? 'Choisir le départ sans GPS' : origin,
-                  ),
-                  subtitle: const Text('Départ'),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: ready ? () => pick('from') : null,
-                ),
-                OutlinedButton.icon(
-                  onPressed: ready ? () => load('locate') : null,
-                  icon: const Icon(Icons.my_location),
-                  label: const Text('Trouver la station la plus proche'),
-                ),
-                if (m['distance'] >= 0)
-                  small(
-                    'Position du ${m["located"]} · ${m["distance"]} m à vol d’oiseau · précision ±${m["accuracy"]} m. Vérifie la station et la marche.',
-                  ),
+                heading('Temps à prévoir'),
+                setting('walk', 'Marche et accès au quai', 120),
+                setting('margin', 'Marge de sécurité', 30),
                 small(
-                  'Sans GPS, choisis ton départ dans la liste. La dernière station sélectionnée reste enregistrée.',
+                  'La marche est une estimation modifiable. L’arrivée correspond à la destination choisie.',
                 ),
               ]),
-              const SizedBox(height: 12),
-              block([
-                heading(
-                  configured
-                      ? m['traffic'] ?? 'Trafic PRIM'
-                      : 'Direct désactivé',
-                ),
-                if (!configured)
-                  small(
-                    'Horaires théoriques uniquement. Un retard peut faire manquer une correspondance.',
-                  ),
-                if (configured && legs.isNotEmpty) ...[
-                  small(
-                    'Départs avec prévision associée · ${m["matched"] ?? 0}/${legs.length}.',
-                  ),
-                  if ((m['matched'] ?? 0) < legs.length)
-                    small(
-                      'Trajet non confirmé en totalité. Vérifie le trafic et prévois un départ plus tôt.',
-                    ),
-                  if (armed)
-                    small(
-                      'Si le rappel est activé assez tôt, le trafic sera vérifié 20 min avant celui-ci.',
-                    ),
-                ],
-                small('Un retard annoncé ne repousse jamais ton rappel.'),
-                TextButton(
-                  onPressed: ready ? configure : null,
-                  child: Text(
-                    configured ? 'Désactiver le direct' : 'Activer le direct',
-                  ),
-                ),
-              ]),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Retour')),
-                  ButtonSegment(value: true, label: Text('Passages')),
-                ],
-                selected: {near},
-                onSelectionChanged: (v) => setState(() => near = v.first),
-              ),
-              if (near)
-                block([
-                  if (configured) ...[
-                    heading('Prochains passages PRIM'),
-                    if (board.isEmpty)
-                      small('Pas de prévision récente disponible.'),
-                    for (final entry in board)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Text(entry.toString()),
-                      ),
-                    const Divider(height: 24),
-                  ],
-                  heading('Passages prévus'),
-                  if (deps.isEmpty)
-                    small('Aucun passage disponible pour ce départ.'),
-                  for (final d in deps) ...[
-                    const Divider(height: 24),
-                    Text(
-                      d['dir'],
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      d['next'],
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    small('Dernier à ${d["last"]}'),
-                  ],
-                ])
-              else ...[
-                if (night.isNotEmpty)
-                  block([
-                    heading('Après le dernier train'),
-                    const SizedBox(height: 10),
-                    small(
-                      'Prochain trajet possible, Noctilien compris. Départ à pied à ${m["nightLeave"]}, arrivée prévue à ${m["nightArrive"]}. Horaires prévus, sans direct.',
-                    ),
-                    for (int i = 0; i < night.length; i++) ...[
-                      const Divider(height: 24),
-                      if (i > 0) small('Correspondance à ${night[i]["from"]}'),
-                      Text(
-                        '${night[i]["dep"]}    ${night[i]["line"]}   ${night[i]["from"]}',
-                        style: const TextStyle(
-                          color: ink,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      small('Direction ${night[i]["dir"]}'),
-                      Text('${night[i]["arr"]}    ${night[i]["to"]}'),
-                    ],
-                    if (night.last['to'] != home)
-                      small('Fin du trajet à pied jusqu’à $home.'),
-                  ]),
-                if (legs.isNotEmpty)
-                  block([
-                    heading('Dernier trajet théorique'),
-                    const SizedBox(height: 10),
-                    small(
-                      'Départ à pied au plus tard à ${m["leave"]} selon la marche indiquée.',
-                    ),
-                    for (int i = 0; i < legs.length; i++) ...[
-                      const Divider(height: 24),
-                      if (i > 0) small('Correspondance à ${legs[i]["from"]}'),
-                      Text(
-                        '${legs[i]["dep"]}    ${legs[i]["line"]}   ${legs[i]["from"]}',
-                        style: const TextStyle(
-                          color: ink,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      small('Direction ${legs[i]["dir"]}'),
-                      if (configured)
-                        Text(
-                          legs[i]["estimate"] == null
-                              ? 'Direct non confirmé'
-                              : 'PRIM · ${legs[i]["estimate"]}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      Text('${legs[i]["arr"]}    ${legs[i]["to"]}'),
-                    ],
-                  ]),
-                block([
-                  heading('Temps à prévoir'),
-                  setting('walk', 'Marche et accès au quai', 120),
-                  setting('margin', 'Marge de sécurité', 30),
-                  small(
-                    'La marche est une estimation modifiable. L’arrivée correspond à la station maison.',
-                  ),
-                ]),
-              ],
               block([
                 heading('Horaires prévus'),
                 small(

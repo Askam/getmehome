@@ -26,6 +26,15 @@ public class NetworkTest {
         assert ((List<?>)r.get("legs")).size()==2;
         assert n.report(start.id,home.id,89000,5,5).get("missed").equals(true);
         assert !open("20270201").valid;
+        int cursor=(int)r.get("cursor");
+        Map<String,Object> next=n.journey(start.id,home.id,84600,5,0,"next",cursor);
+        assert (int)next.get("cursor")>=84900;
+        Map<String,Object> later=n.journey(start.id,home.id,84600,5,(int)next.get("cursor"),"following",cursor);
+        assert (int)later.get("cursor")>(int)next.get("cursor");
+        Map<String,Object> earlier=n.journey(start.id,home.id,84600,5,(int)later.get("cursor"),"previous",cursor);
+        assert (int)earlier.get("cursor")<(int)later.get("cursor");
+        assert n.journey(start.id,start.id,84600,5,0,"next",cursor)==null;
+        assert n.journey(start.id,home.id,84600,5,0,"previous",cursor)==null;
         int count=0;
         for(String day:new String[]{"20261220","20261224","20261225","20261231","20270101","20270116"}){
             Network net=open(day);
@@ -65,6 +74,11 @@ public class NetworkTest {
         List<?> legs=(List<?>)night.get("night");
         assert legs!=null && !legs.isEmpty():night;
         for(Object l:legs)assert ((Map<?,?>)l).get("line").toString().startsWith("N"):legs;
+        Map<String,Object> bus=n.journey("IDFM:71311",home.id,93600,5,0,"next",(int)night.get("cursor"));
+        assert bus.get("nightService").equals(true);
+        assert bus.get("leave").equals(night.get("nightLeave"));
+        Map<String,Object> pinned=n.journey("IDFM:71311",home.id,93660,5,(int)bus.get("cursor"),"selected",(int)night.get("cursor"));
+        assert pinned.get("cursor").equals(bus.get("cursor"));
         System.out.println("OK: "+count+" itineraries, 6 days, expiry, midnight, nearest, safety margin.");
     }
 }

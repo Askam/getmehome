@@ -7,7 +7,7 @@ const legalPages = <String, List<String>>{
 
 ## Sur ton téléphone
 
-Le trajet est calculé localement. Les stations choisies, les durées, l’état du widget, les choix de synchronisation et de direct restent dans le stockage privé de l’application. Les détails d’un rappel sont conservés jusqu’à son déclenchement ou son annulation. Le widget et les notifications peuvent montrer tes stations à une personne qui voit ton écran.
+Le trajet est calculé localement. Les stations et les noms de favoris choisis, les durées, l’état du widget, les choix de synchronisation et de direct restent dans le stockage privé de l’application. Les détails d’un rappel sont conservés jusqu’à son déclenchement ou son annulation. Le widget et les notifications peuvent montrer tes stations à une personne qui voit ton écran.
 
 En choisissant la localisation, tu autorises la recherche ponctuelle de la station la plus proche. La position GPS reste en mémoire le temps du calcul. L’application ne conserve pas les coordonnées et ne demande pas de localisation en arrière-plan. Elle mémorise la station trouvée, la distance, la précision et la date jusqu’au prochain choix. Tu peux choisir un départ manuel, retirer la permission dans Android et effacer chaque station dans son sélecteur. Effacer les données de l’app supprime les réglages locaux.
 
@@ -35,7 +35,7 @@ Tu peux demander accès, rectification, effacement, limitation ou portabilité s
 
 ## Ce que le calcul couvre
 
-Choisis une station de départ et une station maison. Le calcul recherche le dernier trajet théorique en métro, RER, Transilien ou tramway entre ces deux stations, avec au plus cinq changements, y compris à pied entre stations voisines. Une fois ce départ passé, il propose le prochain trajet possible, bus de nuit Noctilien compris, avec au besoin une fin à pied jusqu’à 500 m. Il ne couvre ni les autres bus, ni les TER, ni la navigation à pied. Après minuit, le service de la veille reste sélectionné jusqu’à 4 h, heure de Paris.
+Choisis une station de départ et une destination. Le calcul recherche le dernier trajet théorique en métro, RER, Transilien ou tramway entre ces deux stations, avec au plus cinq changements, y compris à pied entre stations voisines. Une fois ce départ passé, il propose le prochain trajet possible, bus de nuit Noctilien compris, avec au besoin une fin à pied jusqu’à 500 m. Il ne couvre ni les autres bus, ni les TER, ni la navigation à pied. Après minuit, le service de la veille reste sélectionné jusqu’à 4 h, heure de Paris.
 
 Vérifie le départ affiché si tu as changé de lieu. Le temps de marche est une estimation modifiable qui ne tient pas compte de tous les obstacles, accès fermés ou besoins d’accessibilité. Une marge de dix minutes est proposée par défaut.
 
