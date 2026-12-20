@@ -23,7 +23,7 @@ if (( $# == 1 )); then
 elif [[ ! -f /etc/getmehome/prim.env ]]; then
     (umask 077; printf 'PRIM_API_KEY=\nPRIM_DAILY=950\nPRIM_SECOND=4\n' > /etc/getmehome/prim.env)
 fi
-install -m 644 app.py refresh.py requirements.txt test_server.py "$target/"
+install -m 644 app.py refresh.py traffic.py requirements.txt test_server.py "$target/"
 install -m 644 public/*.html public/licence.pdf "$target/public/"
 install -m 644 compiler/{Feed,Network,Prepare}.java "$target/compiler/"
 install -m 644 deploy/*.conf "$target/deploy/"

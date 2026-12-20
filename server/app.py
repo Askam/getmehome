@@ -14,13 +14,17 @@ import time
 from urllib import request, parse, error
 from http import HTTPStatus
 
+import traffic
+
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("METRO_DATA", "/var/lib/getmehome"))
 PUBLIC = ROOT / "public"
 KEY = os.environ.get("PRIM_API_KEY", "").strip()
 DAILY = int(os.environ.get("PRIM_DAILY", "950"))
 SECOND = int(os.environ.get("PRIM_SECOND", "4"))
-if not (1 <= DAILY <= 1000000 and 1 <= SECOND <= 100):
+# disruptions_bulk has its own quota (1000 a day): one shared call every 2 minutes.
+NEWS_DAILY = int(os.environ.get("PRIM_TRAFFIC_DAILY", "900"))
+if not (1 <= DAILY <= 1000000 and 1 <= SECOND <= 100 and 1 <= NEWS_DAILY <= 1000000):
     raise ValueError("Check PRIM limits")
 PREFIX = "/getmehome/"
 lock = threading.Lock()
@@ -29,6 +33,9 @@ salt = os.urandom(32)
 clients = collections.OrderedDict()
 cache = {}
 paused = 0.0
+news_lock = threading.Lock()
+news = {"at": -1e9, "fetched": 0, "body": None, "reason": "", "busy": False, "paused": 0.0}
+places = {"mtime": None, "stops": {}}
 
 
 def allowed(ip):
@@ -49,18 +56,19 @@ def allowed(ip):
         return count < 30
 
 
-def reserve():
+def reserve(table="calls"):
     # A reservation counts even when IDFM fails. No station or IP in this DB.
+    second, daily = (SECOND, DAILY) if table == "calls" else (1, NEWS_DAILY)
     with contextlib.closing(sqlite3.connect(DATA / "quota.db", timeout=2)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS calls (at REAL NOT NULL)")
-        db.execute("CREATE INDEX IF NOT EXISTS by_time ON calls(at)")
+        db.execute("CREATE TABLE IF NOT EXISTS %s (at REAL NOT NULL)" % table)
+        db.execute("CREATE INDEX IF NOT EXISTS %s_time ON %s(at)" % (table, table))
         now = time.time()
-        db.execute("DELETE FROM calls WHERE at <= ?", (now-86400,))
-        for start, maximum in [(now-1, SECOND), (now-86400, DAILY)]:
-            if db.execute("SELECT COUNT(*) FROM calls WHERE at>?", (start,)).fetchone()[0] >= maximum:
+        db.execute("DELETE FROM %s WHERE at <= ?" % table, (now-86400,))
+        for start, maximum in [(now-1, second), (now-86400, daily)]:
+            if db.execute("SELECT COUNT(*) FROM %s WHERE at>?" % table, (start,)).fetchone()[0] >= maximum:
                 return False
-        db.execute("INSERT INTO calls VALUES (?)", (now,))
+        db.execute("INSERT INTO %s VALUES (?)" % table, (now,))
         return True
 
 
@@ -147,6 +155,72 @@ def visits(station, lines=METRO):
         return status, body
 
 
+def fetch_news():
+    req = request.Request(traffic.SOURCE, headers={"apikey":KEY, "Accept":"application/json"})
+    with request.build_opener(NoRedirect).open(req, timeout=15) as response:
+        raw = response.read(12000001)
+        if response.status != 200 or len(raw) > 12000000:
+            raise ValueError("Invalid response")
+        return json.loads(raw)
+
+
+def stops():
+    """Quay and stop place numbers to station numbers, written by refresh.py."""
+    path = DATA / "stops.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}
+    if places["mtime"] != mtime:
+        places["stops"], places["mtime"] = json.loads(path.read_text()), mtime
+    return places["stops"]
+
+
+def disruptions(state):
+    """Shared copy of the official disruptions: never one upstream call per user."""
+    now = time.monotonic()
+    with news_lock:
+        due = (not news["busy"] and now-news["at"] >= traffic.REFRESH and now >= news["paused"])
+        if due:
+            news["busy"], news["at"] = True, now
+    if due:
+        try:
+            if not KEY:
+                raise LookupError("not_configured")
+            if not reserve("news"):
+                raise LookupError("quota")
+            body = traffic.convert(fetch_news(), frozenset(state.get("lines", ())) | METRO,
+                                   stops(), frozenset(state["stations"]), time.time()*1000)
+            with news_lock:
+                news.update(body=body, fetched=int(time.time()*1000), reason="")
+        except LookupError as ex:
+            with news_lock:
+                news["reason"] = str(ex)
+        except error.HTTPError as ex:
+            with news_lock:
+                news["reason"] = "quota" if ex.code == 429 else "provider"
+                if ex.code in (401, 403, 429):
+                    news["paused"] = time.monotonic()+600
+        except Exception:
+            with news_lock:
+                news["reason"] = "provider"
+        finally:
+            with news_lock:
+                news["busy"] = False
+    with news_lock:
+        body, fetched, reason = news["body"], news["fetched"], news["reason"]
+    age = time.time()*1000 - fetched
+    if body is None or age > traffic.EXPIRED*1000:
+        # Unknown is not normal: the app must never read this as "no disruption".
+        return {"version":1, "status":"unavailable", "reason":reason or "provider",
+                "fetchedAt":fetched or None, "disruptions":[]}
+    out = {"version":1, "status":"stale" if age > traffic.STALE*1000 else "ok",
+           "fetchedAt":fetched, **body}
+    if reason:
+        out["reason"] = reason
+    return out
+
+
 def application(env, start_response):
     def send(code, body, mime="application/json", headers=()):
         if not isinstance(body,bytes):
@@ -176,11 +250,17 @@ def application(env, start_response):
         if route=="health":
             return send(200,{"service":"getmehome","feed":(DATA/"current.json").exists(),"configured":bool(KEY)})
         match=re.fullmatch(r"v1/stops/([0-9]{1,10})",route)
-        if not match and route not in ("v1/feed","v1/metro.gz","v2/feed","v2/network.gz"):
+        if not match and route not in ("v1/feed","v1/metro.gz","v2/feed","v2/network.gz","v1/traffic"):
             return send(404,{})
         if not allowed(env.get("HTTP_X_REAL_IP") or env["REMOTE_ADDR"]):
             return send(429,{"error":"slow_down"})
         state=json.loads((DATA/"current.json").read_text())
+        if route=="v1/traffic":
+            body=json.dumps(disruptions(state),separators=(",",":"),ensure_ascii=False).encode()
+            etag='"'+hashlib.sha256(body).hexdigest()[:32]+'"'
+            if env.get("HTTP_IF_NONE_MATCH")==etag:
+                return send(304,b"",headers=[("ETag",etag)])
+            return send(200,body,"application/json; charset=utf-8",[("ETag",etag)])
         if match:
             station=match.group(1)
             if station not in state["stations"]:

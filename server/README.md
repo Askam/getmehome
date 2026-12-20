@@ -119,4 +119,19 @@ Utiliser un seul processus Gunicorn avec les huit threads prévus. Les requêtes
 
 Les fichiers publics et les scripts peuvent être versionnés. Garder le fichier prim.env, toutes les clés Android, les bases de quotas, journaux et sauvegardes hors de Git. Ne pas utiliser une CI déclenchée par des contributions externes avec des secrets de production. Une fuite impose la révocation immédiate de la clé, son remplacement côté serveur et le nettoyage de l’historique.
 
+## Info trafic officielle (v1/traffic)
+
+GET /getmehome/v1/traffic renvoie les perturbations IDFM du flux PRIM disruptions_bulk/disruptions/v2, réduites aux lignes de l’extrait v2 (métro, RER, Transilien, tram, Noctilien) et aux périodes comprises entre une heure avant et 36 heures après la mise à jour. La même clé PRIM_API_KEY est utilisée. Le fournisseur accorde 1000 appels par jour pour ce flux. Le relais fait au plus un appel toutes les 2 minutes pour tous les utilisateurs, plafonné par PRIM_TRAFFIC_DAILY (900 par défaut, compteur séparé dans quota.db). Après un refus 401, 403 ou 429, il attend 10 minutes. Le téléphone ne transmet ni trajet ni station et réutilise la copie pendant 2 minutes, avec ETag.
+
+Contrat, version 1. status vaut ok (copie de moins de 15 minutes, liste éventuellement vide), stale (copie de 15 à 60 minutes) ou unavailable (pas de copie récente : la liste est vide et ne signifie pas un trafic normal). reason précise not_configured, quota ou provider. fetchedAt et sourceUpdatedAt sont en millisecondes Unix. Chaque perturbation contient id, severity (blocking, disrupted, information), cause (works, incident, information), title, summary, text en texte brut, updatedAt, periods ([début, fin] en millisecondes), impacts (code de ligne C0xxxx, sans stations pour la ligne entière, sinon numéros de station de l’extrait, partial si un arrêt n’a pas pu être placé) et sections orientées (line, from, to). Toute évolution incompatible passera par v2/traffic.
+
+Les quais et zones des messages sont rattachés aux stations grâce à /var/lib/getmehome/stops.json, écrit par refresh.py depuis stops.txt à chaque compilation. Sans ce fichier, la tâche suivante recompile l’extrait pour le créer. Test réel, un appel décompté :
+
+```bash
+sudo systemctl start getmehome-feed.service   # crée stops.json si absent
+curl -fsS http://127.0.0.1:18473/getmehome/v1/traffic | head -c 600
+```
+
+Retour arrière : réinstaller la version précédente du dossier server. Les anciens clients n’appellent pas v1/traffic, et l’application 1.4 affiche « Info trafic indisponible » si la route manque. stops.json peut rester en place.
+
 Pour retirer le service, supprimer d’abord l’inclusion du proxy et recharger après un test de configuration. Puis arrêter les unités avec sudo systemctl disable --now getmehome-feed.timer getmehome.service et sudo systemctl stop getmehome-feed.service. Les données et secrets restent sur le serveur pour un éventuel retour en arrière.
