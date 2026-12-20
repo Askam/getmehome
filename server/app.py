@@ -69,7 +69,11 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def clean(payload):
+METRO = frozenset(["C0%d" % n for n in range(1371, 1385)] + ["C01386", "C01387"])
+
+
+def clean(payload, lines=METRO):
+    """Keep the fields the app uses, for the lines of the published network."""
     sd = payload["Siri"]["ServiceDelivery"]
     deliveries = sd["StopMonitoringDelivery"]
     result = []
@@ -83,7 +87,8 @@ def clean(payload):
             j = v.get("MonitoredVehicleJourney", {})
             ref = j.get("LineRef", {})
             ref = ref.get("value", "") if isinstance(ref, dict) else ref
-            if not isinstance(ref, str) or not re.search(r"(?:^|:)C013(?:7[1-9]|8[0-467]):?$", ref):
+            code = re.search(r"(?:^|:)(C[0-9]{5}):?$", ref) if isinstance(ref, str) else None
+            if not code or code.group(1) not in lines:
                 continue
             call = j.get("MonitoredCall", {})
             journey = {k:j[k] for k in ("LineRef","DestinationName","DirectionName","Monitored","Cancellation") if k in j}
@@ -99,7 +104,7 @@ def clean(payload):
     return {"Siri":{"ServiceDelivery":{"StopMonitoringDelivery":result}}}
 
 
-def fetch(station):
+def fetch(station, lines=METRO):
     qs = parse.urlencode({"MonitoringRef":"STIF:StopArea:SP:"+station+":"})
     url = "https://prim.iledefrance-mobilites.fr/marketplace/stop-monitoring?" + qs
     req = request.Request(url, headers={"apikey":KEY, "Accept":"application/json"})
@@ -107,10 +112,10 @@ def fetch(station):
         raw = response.read(6000001)
         if response.status != 200 or len(raw)>6000000:
             raise ValueError("Invalid response")
-        return clean(json.loads(raw))
+        return clean(json.loads(raw), lines)
 
 
-def visits(station):
+def visits(station, lines=METRO):
     global paused
     if not KEY:
         return 503, {"error":"not_configured"}
@@ -127,7 +132,7 @@ def visits(station):
         if not reserve():
             return 429, {"error":"temporarily_limited"}
         try:
-            body = fetch(station)
+            body = fetch(station, lines)
             status = 200
         except error.HTTPError as ex:
             if ex.code in (401,403,429):
@@ -171,7 +176,7 @@ def application(env, start_response):
         if route=="health":
             return send(200,{"service":"getmehome","feed":(DATA/"current.json").exists(),"configured":bool(KEY)})
         match=re.fullmatch(r"v1/stops/([0-9]{1,10})",route)
-        if not match and route not in ("v1/feed","v1/metro.gz"):
+        if not match and route not in ("v1/feed","v1/metro.gz","v2/feed","v2/network.gz"):
             return send(404,{})
         if not allowed(env.get("HTTP_X_REAL_IP") or env["REMOTE_ADDR"]):
             return send(429,{"error":"slow_down"})
@@ -182,10 +187,12 @@ def application(env, start_response):
                 return send(404,{})
             if env["REQUEST_METHOD"]=="HEAD":
                 return send(405,{},headers=[("Allow","GET")])
-            return send(*visits(station))
-        if route=="v1/feed":
-            return send(200,{k:state[k] for k in ("stamp","bytes","sha256")})
-        digest=state["sha256"]
+            return send(*visits(station,frozenset(state.get("lines",()))|METRO))
+        # v1: metro only, for Android 1.3.0. v2: with RER, Transilien, tram and Noctilien.
+        feed=state["v2"] if route.startswith("v2/") else state
+        if route.endswith("/feed"):
+            return send(200,{k:feed[k] for k in ("stamp","bytes","sha256")})
+        digest=feed["sha256"]
         if not re.fullmatch("[0-9a-f]{64}",digest):
             raise ValueError("Bad digest")
         etag='"'+digest+'"'

@@ -6,7 +6,7 @@ import java.time.Instant;
 
 public class NetworkTest {
     static Network open(String day)throws IOException {
-        return new Network(new FileInputStream("android/app/src/main/assets/metro.gz"),day);
+        return new Network(new FileInputStream("android/app/src/main/assets/network.bin"),day);
     }
     public static void main(String[] args)throws Exception{
         long midnight=Instant.parse("2026-12-20T23:35:12Z").toEpochMilli();
@@ -14,7 +14,7 @@ public class NetworkTest {
         assert Network.now(midnight)==88512;
         assert Network.service(midnight+4*3600000).equals("20261221");
         Network n=open("20261220");
-        assert n.valid && n.list().size()==321;
+        assert n.valid && n.list().size()>1800 : n.list().size();
         Network.Station start=n.nearest(48.8677,2.364);
         Network.Station home=n.nearest(48.8185,2.3196);
         assert start.name.equals("République");
@@ -30,7 +30,8 @@ public class NetworkTest {
         for(String day:new String[]{"20261220","20261224","20261225","20261231","20270101","20270116"}){
             Network net=open(day);
             assert net.valid && net.trips.size()>1000;
-            List<Network.Station> stations=new ArrayList<>(net.stations.values());
+            List<Network.Station> stations=new ArrayList<>();
+            for(Network.Station s:net.stations.values())if(!s.nightBusOnly())stations.add(s);
             Random gen=new Random(31);
             for(int i=0;i<30;i++){
                 Network.Station a=stations.get(gen.nextInt(stations.size())),b=stations.get(gen.nextInt(stations.size()));
@@ -41,15 +42,29 @@ public class NetworkTest {
                     assert leg.arr>=leg.dep;
                     if(leg.next==null)assert net.stop[leg.to]==b;
                     else{
-                        assert net.stop[leg.to]==net.stop[leg.next.from];
-                        int transfer=net.transfer.getOrDefault(leg.to*net.stop.length+leg.next.from,leg.to==leg.next.from?60:300);
-                        assert leg.arr+transfer<=leg.next.dep;
+                        boolean linked=false;
+                        for(int j:net.near[leg.to])linked|=j==leg.next.from;
+                        assert linked;
+                        assert !leg.trip.night;
+                        assert leg.arr+net.change(leg.to,leg.next.from)<=leg.next.dep;
                     }
                 }
                 count++;
             }
         }
         assert count>150;
+        // RER after the metro, through Opéra and Auber, two distinct stations.
+        Network.Station sgl=null,montrouge=home;
+        for(Network.Station s:n.stations.values())if(s.name.equals("Saint-Germain-en-Laye"))sgl=s;
+        Map<String,Object> rer=n.report(start.id,sgl.id,84600,5,5);
+        assert rer.toString().contains("RER A"):rer;
+        assert !rer.containsKey("night");
+        // At 02:00 the last train is gone: Noctilien, ending with a short walk.
+        Map<String,Object> night=n.report(n.station("IDFM:71311").id,montrouge.id,93600,5,5);
+        assert night.get("missed").equals(true);
+        List<?> legs=(List<?>)night.get("night");
+        assert legs!=null && !legs.isEmpty():night;
+        for(Object l:legs)assert ((Map<?,?>)l).get("line").toString().startsWith("N"):legs;
         System.out.println("OK: "+count+" itineraries, 6 days, expiry, midnight, nearest, safety margin.");
     }
 }

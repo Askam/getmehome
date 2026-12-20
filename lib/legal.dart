@@ -35,7 +35,7 @@ Tu peux demander accès, rectification, effacement, limitation ou portabilité s
 
 ## Ce que le calcul couvre
 
-Choisis une station de départ et une station maison. Le calcul recherche le dernier trajet théorique entre ces deux stations avec au plus cinq changements dans les mêmes pôles. Il ne couvre ni les bus de nuit, ni les trains et RER, ni les déplacements après l’arrivée à la station maison. Après minuit, le service de la veille reste sélectionné jusqu’à 4 h, heure de Paris.
+Choisis une station de départ et une station maison. Le calcul recherche le dernier trajet théorique en métro, RER, Transilien ou tramway entre ces deux stations, avec au plus cinq changements, y compris à pied entre stations voisines. Une fois ce départ passé, il propose le prochain trajet possible, bus de nuit Noctilien compris, avec au besoin une fin à pied jusqu’à 500 m. Il ne couvre ni les autres bus, ni les TER, ni la navigation à pied. Après minuit, le service de la veille reste sélectionné jusqu’à 4 h, heure de Paris.
 
 Vérifie le départ affiché si tu as changé de lieu. Le temps de marche est une estimation modifiable qui ne tient pas compte de tous les obstacles, accès fermés ou besoins d’accessibilité. Une marge de dix minutes est proposée par défaut.
 
@@ -57,7 +57,7 @@ Pour signaler une erreur, indique la date, la ligne et la station à contact@nee
 
 ## Horaires prévus
 
-L’extrait porte sur le métro francilien. Le serveur sélectionne les lignes de métro, les courses, les arrêts, les correspondances et les jours de circulation dans le fichier régional. La date de publication du fichier utilisé figure dans l’application. L’extrait et la méthode de transformation sont accessibles gratuitement ci-dessous sous Licence Mobilités.
+L’extrait porte sur le métro, le RER, le Transilien, le tramway et les bus de nuit Noctilien franciliens. Le serveur sélectionne ces lignes, les courses, les arrêts, les correspondances et les jours de circulation dans le fichier régional. La date de publication du fichier utilisé figure dans l’application. L’extrait et la méthode de transformation sont accessibles gratuitement ci-dessous sous Licence Mobilités.
 
 ## Prochains passages
 

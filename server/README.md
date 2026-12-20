@@ -86,12 +86,14 @@ sudo apache2ctl configtest && sudo systemctl reload apache2
 ## 4. Vérifications avant publication
 
 ```bash
-for path in health v1/feed privacy terms sources licence.pdf; do
+for path in health v1/feed v2/feed privacy terms sources licence.pdf; do
   curl -fsS -o /dev/null -w "%{http_code} $path\n" "https://needaname.fr/getmehome/$path"
 done
 curl -fsS https://needaname.fr/getmehome/health
 curl -fsS https://needaname.fr/getmehome/v1/feed
 curl -fsS https://needaname.fr/getmehome/v1/metro.gz | sha256sum
+curl -fsS https://needaname.fr/getmehome/v2/feed
+curl -fsS https://needaname.fr/getmehome/v2/network.gz | sha256sum
 ```
 
 Vérifier le statut 200, le type des pages, feed et configured à true, puis comparer l’empreinte au champ sha256. Une page HTML renvoyée par défaut par le site peut aussi donner 200. Faire un essai du direct avec le téléphone, confirmer le fonctionnement des rappels écran éteint et après redémarrage, tester le refus de localisation et la perte de réseau.
@@ -104,7 +106,7 @@ Avant diffusion, confirmer le responsable de traitement, l’hébergement effect
 
 ## Exploitation et sécurité
 
-Le service de données interroge le GTFS officiel chaque heure à la minute 10, avec un décalage aléatoire de deux minutes maximum. Il compile le dernier fichier modifié avec Feed.java, vérifie le calendrier, les lignes et les stations puis remplace atomiquement le manifeste. Si la compilation échoue, l’ancienne version reste servie. Contrôler la date stamp (millisecondes Unix). Configurer une alerte d’exploitation en cas de fichier de plus de 24 h. Le téléphone vérifie le manifeste au lancement et périodiquement sur réseau non facturé au volume si Android le permet. La synchronisation manuelle reste disponible.
+Le service de données interroge le GTFS officiel chaque heure à la minute 10, avec un décalage aléatoire de deux minutes maximum. Il compile le dernier fichier modifié avec Feed.java en deux versions, v1 (métro seul, pour Android 1.3.0) et v2 (métro, RER, Transilien, tramway, Noctilien, pour Android 1.4.0), vérifie le calendrier, les lignes et les stations puis remplace atomiquement le manifeste. Si la compilation échoue, l’ancienne version reste servie. Contrôler la date stamp (millisecondes Unix). Configurer une alerte d’exploitation en cas de fichier de plus de 24 h. Le téléphone vérifie le manifeste au lancement et périodiquement sur réseau non facturé au volume si Android le permet. La synchronisation manuelle reste disponible.
 
 ```bash
 sudo journalctl -u getmehome-feed.service -n 40 --no-pager

@@ -1,9 +1,9 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="14dp" android:gravity="center_vertical" android:background="#111A35" android:orientation="vertical">
-<TextView android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:text="DERNIER MÉTRO"/>
-<TextView android:id="@+id/headline" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="21sp" android:textStyle="bold" android:textColor="#DBFF79" android:text="Ouvrir Dernier Métro"/>
-<TextView android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF"/>
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
-<TextView android:id="@+id/mode" android:layout_width="0dp" android:layout_weight="1" android:layout_height="44dp" android:gravity="center" android:textColor="#DBFF79" android:text="À proximité"/>
-<TextView android:id="@+id/step" android:layout_width="0dp" android:layout_weight="1" android:layout_height="44dp" android:gravity="center" android:textColor="#DBFF79" android:text="↻ Actualiser"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingStart="12dp" android:paddingEnd="4dp" android:paddingTop="4dp" android:paddingBottom="8dp" android:gravity="center_vertical" android:background="#111A35" android:orientation="vertical">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+<TextView android:id="@+id/header" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="#FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="DERNIER MÉTRO"/>
+<TextView android:id="@+id/mode" android:layout_width="wrap_content" android:layout_height="36dp" android:minWidth="48dp" android:paddingStart="8dp" android:paddingEnd="8dp" android:gravity="center" android:textSize="12sp" android:textColor="#DBFF79" android:maxLines="1" android:text="À proximité"/>
+<TextView android:id="@+id/step" android:layout_width="40dp" android:layout_height="36dp" android:gravity="center" android:textSize="18sp" android:textColor="#DBFF79" android:contentDescription="Actualiser" android:text="↻"/>
 </LinearLayout>
+<TextView android:id="@+id/headline" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingEnd="8dp" android:textSize="20sp" android:textStyle="bold" android:textColor="#DBFF79" android:maxLines="1" android:ellipsize="end" android:text="Ouvrir Dernier Métro"/>
+<TextView android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingEnd="8dp" android:textSize="13sp" android:textColor="#FFFFFF" android:maxLines="2" android:ellipsize="end"/>
 </LinearLayout>

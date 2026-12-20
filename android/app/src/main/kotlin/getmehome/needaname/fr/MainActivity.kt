@@ -24,9 +24,12 @@ internal object Store {
     fun network(c:Context):Network {
         val day=Network.service(System.currentTimeMillis())
         data?.let { if(it.day==day) return it }
-        val cache=File(c.filesDir,"metro.gz")
+        // 1.4: network.gz (metro, RER, Transilien, tram, Noctilien) replaces metro.gz.
+        // The bundled copy is network.bin: the build would gunzip a .gz asset and drop its extension.
+        File(c.filesDir,"metro.gz").delete()
+        val cache=File(c.filesDir,"network.gz")
         val n=try { Network(cache.inputStream(),day) }
-            catch(_:Exception){ Network(c.assets.open("metro.gz"),day) }
+            catch(_:Exception){ Network(c.assets.open("network.bin"),day) }
         data=n
         return n
     }
@@ -224,6 +227,8 @@ class MetroWidget:AppWidgetProvider(){
         val deps=(m["departures"] as List<*>).filterIsInstance<Map<*,*>>()
         val dep=deps.firstOrNull{it["dir"]=="${first?.get("line")} · ${first?.get("dir")}"}?:deps.firstOrNull()
         val valid=m["valid"]==true
+        val night=(m["night"] as? List<*>)?.filterIsInstance<Map<*,*>>()?.firstOrNull()
+        val afterLast=night!=null && (first==null || m["missed"]==true)
         val title=when {
             !(m["risk"] as? String).isNullOrEmpty()->"Trajet à risque"
             !valid->"Horaires à mettre à jour"
@@ -232,6 +237,7 @@ class MetroWidget:AppWidgetProvider(){
             near->dep?.get("next")?:"Aucun départ"
             m["home"]==""->"Choisir la maison"
             m["station"]==m["home"]->"Déjà à destination"
+            afterLast->"Nuit · partir à ${m["nightLeave"]}"
             first==null->"Aucun trajet trouvé"
             m["missed"]==true->"Départ conseillé passé"
             else->"Partir à ${m["safe"]}"
@@ -240,6 +246,7 @@ class MetroWidget:AppWidgetProvider(){
             !(m["risk"] as? String).isNullOrEmpty()->m["risk"].toString()
             !valid->"Ouvrir Dernier Métro"
             near && dep!=null->"${dep["dir"]} · Dernier ${dep["last"]}"
+            afterLast->"${night!!["line"]} à ${night["dep"]} · arrivée ${m["nightArrive"]}"
             first!=null->"${first["line"]} à ${first["dep"]} → ${m["home"]}"
             else->"Toucher pour configurer"
         }

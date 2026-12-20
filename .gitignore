@@ -59,3 +59,11 @@ key.properties
 *.db-wal
 *.db-shm
 
+# PRIM credentials (local copy, never commit)
+/prim.env
+
+# Android upload key and its password (local copy, never commit)
+/secrets/
+
+# Release bundles
+/dist/
