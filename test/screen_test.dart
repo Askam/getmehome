@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dernier_metro/main.dart';
 
@@ -8,7 +8,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const Metro());
+    await tester.pumpWidget(const MaterialApp(home: Home()));
     expect(find.text('Pars dans 37 min'), findsOneWidget);
     await tester.tap(find.byTooltip('Actualiser (+5 min en démo)'));
     await tester.pumpAndSettle();

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'plan.dart';
+part 'live.dart';
+part 'legal.dart';
 
 const ink = Color(0xff111a35),
     lime = Color(0xffdbff79),
@@ -24,7 +26,9 @@ class Metro extends StatelessWidget {
       scaffoldBackgroundColor: paper,
       fontFamily: 'Roboto',
     ),
-    home: const Home(),
+    home: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? const LiveHome()
+        : const Home(),
   );
 }
 

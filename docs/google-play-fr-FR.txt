@@ -1,0 +1,9 @@
+<fr-FR>
+GetMeHome 1.3.0 simplifie la préparation de votre retour en métro.
+
+• Consultez les horaires hors ligne et activez les mises à jour automatiques sur Wi-Fi.
+• Réglez votre rappel selon le temps de marche et la marge souhaitée.
+• Consultez les sources et la politique de confidentialité dans l’app.
+
+Les prévisions en direct ne nécessitent plus de clé personnelle. Elles dépendent de la disponibilité du service et de la couverture PRIM.
+</fr-FR>

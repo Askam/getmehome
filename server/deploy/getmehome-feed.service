@@ -1,0 +1,30 @@
+[Unit]
+Description=GetMeHome refresh official GTFS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=getmehome
+Group=getmehome
+WorkingDirectory=/opt/getmehome
+StateDirectory=getmehome
+StateDirectoryMode=0700
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LimitCORE=0
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/getmehome/refresh.py
+TimeoutStartSec=25min
+MemoryMax=900M
+Nice=10

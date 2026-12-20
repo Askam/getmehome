@@ -1,0 +1,11 @@
+[Unit]
+Description=Check IDFM updates hourly
+
+[Timer]
+OnCalendar=*-*-* *:10:00
+RandomizedDelaySec=120
+Persistent=true
+Unit=getmehome-feed.service
+
+[Install]
+WantedBy=timers.target

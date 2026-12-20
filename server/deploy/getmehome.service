@@ -1,0 +1,33 @@
+[Unit]
+Description=GetMeHome API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=getmehome
+Group=getmehome
+WorkingDirectory=/opt/getmehome
+StateDirectory=getmehome
+StateDirectoryMode=0700
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LimitCORE=0
+EnvironmentFile=/etc/getmehome/prim.env
+ExecStart=/opt/getmehome/venv/bin/python -m gunicorn --no-control-socket --workers 1 --threads 8 --bind 127.0.0.1:18473 --timeout 40 --limit-request-line 2048 app:application
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

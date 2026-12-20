@@ -1,34 +1,48 @@
-# Dernier Métro
+# Dernier Métro · GetMeHome 1.3.0
 
-Prototype Flutter hors ligne. Les horaires, perturbations et parcours sont fictifs. Ne pas utiliser pour un vrai déplacement.
+Android 7 et plus, versionCode 4, getmehome.needaname.fr. Les versions web et iOS restent les maquettes de la première version, identifiées comme démo.
 
-<img src="docs/apercu.png" width="320" alt="Retour à Mairie de Montrouge depuis République en mode démo">
+## Sur Android
 
-## Essayer
+Choisir la station maison et une station de départ. Le bouton de localisation cherche le métro le plus proche à vol d’oiseau dans un rayon de 5 km. La précision dépend du signal et des permissions Android. Corriger le temps de marche et d’accès au quai si nécessaire. L’estimation initiale utilise une minute par 60 mètres et trois minutes pour le quai. La marge de sécurité s’ajoute à cette durée.
 
-Pour lancer la démo depuis les sources, exécuter `flutter pub get` puis `flutter run -d chrome`. Les widgets d’écran d’accueil nécessitent une installation mobile.
+L’actualisation dans l’application redemande une position si le départ vient du GPS. Avec un départ manuel, elle conserve ce choix. Le widget actualise les horaires de la station enregistrée, sans localisation en arrière-plan. Toucher le titre du widget pour rouvrir l’application. Une station peut être supprimée en ouvrant sa fiche puis en choisissant « Effacer cette station ».
 
-À 23 h 30, comparer Retour et À proximité. Le dernier M9 à 00 h 39 rate la correspondance. Pour prendre celui de 00 h 18, partir à 00 h 07 avec six minutes de marche et cinq de marge. Toucher la flèche circulaire pour avancer de cinq minutes, ou lancer la lecture accélérée. Modifier la marge, changer les stations ou simuler une perturbation. Après le dernier départ à pied possible, observer l’alternative de nuit.
+## Alerte et prévisions Android
 
-La cloche déclenche une alerte dans l’application pendant la simulation. Aucune notification système, géolocalisation, requête réseau de transport ni donnée en temps réel. La station de départ est sélectionnée manuellement. Le calcul choisit les derniers passages compatibles sur un parcours prédéfini par couple de stations. Il ne cherche pas encore toutes les routes du réseau.
+Sans GPS, choisir la station de départ. Le widget et l’alarme utilisent cette station jusqu’à sa modification. Après un changement de package, choisir à nouveau les stations. Android installe cette version séparément.
+
+Activer « Me prévenir » pour le service sélectionné. Accorder l’autorisation des notifications et, si Android le demande, l’accès « Alarmes et rappels », puis réactiver le bouton au retour. Vérifier la mention « Rappel activé ». Le rappel est ponctuel et s’affiche à la minute du premier embarquement prévu moins le temps de marche et la marge réglable (10 minutes par défaut). Le retrait d’une station annule le rappel. Changer les stations ou les temps recalcule l’heure. Les annonces de retard ne repoussent pas cette heure. Les notifications peuvent être bloquées par les réglages du téléphone, une extinction ou un arrêt forcé.
+
+Le menu Informations contient la politique de confidentialité, les conditions d’utilisation et les liens vers les données et leur licence. L’application consulte le serveur installé sur https://needaname.fr/getmehome/. Voir [le guide Ubuntu](server/README.md) pour l’installation, la gestion des quotas et les essais avant diffusion.
+
+Le direct est facultatif. Pour l’activer, toucher « Activer le direct ». L’app envoie les identifiants des stations de départ et de correspondance au serveur sans la position GPS. La clé PRIM reste sur le serveur. L’ancienne clé locale chiffrée est retirée à l’ouverture. Aucun appel de l’app n’utilise une clé personnelle.
+
+L’app filtre les estimations vieilles de plus de deux minutes. L’association au trajet exige une ligne et une direction concordantes et une heure théorique à 30 secondes près, sans ambiguïté. Une estimation seule peut apparaître dans Passages sans être associée au dernier train. Le calcul du risque reporte le retard au départ sur l’arrivée théorique et compare celle-ci au délai minimal de correspondance. Cela reste une estimation. L’itinéraire théorique ne fait pas l’objet d’un recalcul dynamique.
+
+Lorsque le direct et le rappel sont activés assez tôt, un contrôle supplémentaire est programmé 20 minutes avant le rappel. Un risque identifié ou des informations incomplètes peuvent déclencher une notification anticipée. Il n’y a pas de surveillance permanente en arrière-plan. Un incident survenu après la vérification peut être manqué. Prévoir un train antérieur dès qu’une correspondance est critique.
+
+## Données
+
+[Île-de-France Mobilités, horaires GTFS](https://transport.data.gouv.fr/datasets/reseau-urbain-et-interurbain-dile-de-france-mobilites), [Licence Mobilités](https://wiki.lafabriquedesmobilites.fr/wiki/Licence_Mobilités). Extrait des lignes de métro du [fichier officiel](https://eu.ftp.opendatasoft.com/stif/GTFS/IDFM-gtfs.zip) du 20 décembre 2026 à 07 h 23, heure de Paris. Calendrier fourni jusqu’au 16 janvier 2027, exceptions comprises. Par défaut, Android vérifie le manifeste au lancement puis périodiquement sur réseau non facturé au volume. Le système peut décaler ces tâches. Une nouvelle version de l’extrait (environ 10 Mo) est validée avant remplacement. La vérification manuelle est aussi accessible. Si le téléchargement échoue, l’ancien fichier reste en place. L’application masque les horaires hors calendrier.
+
+Les horaires sont prévisionnels. Le direct est conditionné à la couverture et à la disponibilité de PRIM. Pas de RER, de bus de nuit ou de navigation à pied. Le moteur recherche le dernier départ depuis la station sélectionnée jusqu’à la station maison parmi les trajets avec au plus cinq changements dans les mêmes pôles. Il applique les durées de correspondance GTFS, sinon cinq minutes entre quais ou une minute sur le même quai. Le service précédent reste sélectionné jusqu’à 04 h. Les changements d’heure restent à vérifier sur appareil.
+
+Les coordonnées ne sont ni stockées ni envoyées au serveur. Les identifiants des stations, la distance, la précision, la date de localisation, les durées et les préférences du widget sont enregistrés localement. Le serveur reçoit l’adresse IP réseau au téléchargement. Avec le direct activé, il reçoit aussi les identifiants des stations interrogées. Les clés de signature ne sont pas incluses.
 
 ## Développement
 
-Flutter 3.35.7 utilisé. Depuis le répertoire contenant pubspec.yaml, avec le SDK de la plateforme visée installé et un appareil ou simulateur disponible, exécuter
+Flutter 3.35.7, JDK 21, Android SDK 36. Utiliser flutter pub get puis flutter run sur Android. Pour un bundle Gradle signé, définir GETMEHOME_KEYSTORE avec le chemin absolu du fichier PKCS12 et GETMEHOME_STORE_PASSWORD via un gestionnaire de secrets avant flutter build appbundle --release. Alias upload. Sans clé, la tâche release produit un artefact non signé. Le bundle fourni a été assemblé avec les compilateurs Dart AOT, Java, Kotlin, les outils Android et bundletool, puis signé avec la clé d’import de la version 1.0.0.
+
+Les tests Flutter utilisent un canal de localisation simulé. Le test Java utilise les véritables données embarquées et les dates du fichier de décembre 2026.
 
 ```sh
-flutter pub get
-dart analyze
 flutter test
-flutter run
+mkdir -p build/network
+# JSON_JAR pointe vers org.json:json:20240303 pour le test sur JVM.
+javac -cp "$JSON_JAR" -d build/network android/app/src/main/java/getmehome/needaname/fr/*.java tool/*.java
+java -ea -cp "build/network:$JSON_JAR" getmehome.needaname.fr.NetworkTest
+java -ea -cp "build/network:$JSON_JAR" getmehome.needaname.fr.TransitTest
 ```
 
-Pour le navigateur, utiliser flutter run -d chrome. Le calcul se trouve dans lib/plan.dart, l’interface et la transmission des données dans lib/main.dart. Les tests couvrent 48 configurations et une simulation sur écran étroit.
-
-## Widgets natifs à valider sur appareil
-
-- Android avec Android Studio et le SDK Android. Lancer l’app puis ajouter Dernier Métro depuis le sélecteur de widgets du lanceur.
-- iPhone avec macOS, Xcode et iOS 17 ou ultérieur. Ouvrir ios/Runner.xcworkspace. Pour un appareil physique, sélectionner l’équipe de signature pour Runner et MetroWidget, adapter les identifiants de bundle et enregistrer le même App Group pour les deux cibles. Remplacer group.fr.retours.dernierMetro dans Shared.entitlements, AppDelegate.swift et MetroWidget.swift si nécessaire. Lancer Runner puis ajouter le widget moyen.
-- L’application envoie au widget des instantanés jusqu’à 02 h. Les boutons du widget changent de vue ou avancent localement par pas de cinq minutes, puis la séquence boucle. Une nouvelle simulation dans l’app remplace la séquence. Les actions du widget ne modifient pas l’horloge de l’app.
-- Vérifier sur appareil le premier lancement, l’ajout du widget, les boutons app fermée, le changement de station et la transition vers le bus. Les cibles natives n’ont pas été compilées dans l’environnement de création.
-
+Les tests SIRI sont synthétiques. Avant diffusion publique, tester une clé PRIM active, les notifications écran éteint et après redémarrage, puis vérifier sur un téléphone les autorisations, le refus et le choix manuel, la reprise après fermeture, la mise à jour des données, le widget et le passage de minuit.

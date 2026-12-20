@@ -1,0 +1,256 @@
+package getmehome.needaname.fr
+
+import android.Manifest.permission.*
+import android.app.PendingIntent
+import android.appwidget.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.location.*
+import android.os.*
+import android.widget.RemoteViews
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.*
+import java.util.concurrent.Executors
+import kotlin.math.*
+
+internal object Store {
+    val checker=Executors.newSingleThreadExecutor()
+    val worker = Executors.newSingleThreadExecutor()
+    val updater = Executors.newSingleThreadExecutor()
+    @Volatile var data:Network? = null
+    fun prefs(c:Context)=c.getSharedPreferences("metro-v2",Context.MODE_PRIVATE)
+    fun network(c:Context):Network {
+        val day=Network.service(System.currentTimeMillis())
+        data?.let { if(it.day==day) return it }
+        val cache=File(c.filesDir,"metro.gz")
+        val n=try { Network(cache.inputStream(),day) }
+            catch(_:Exception){ Network(c.assets.open("metro.gz"),day) }
+        data=n
+        return n
+    }
+    fun update(c:Context){ ScheduleJob.download(c) }
+    fun report(c:Context,location:Location?=null,all:Boolean=false,enable:Boolean?=null,checking:Boolean=false,force:Boolean=false,background:Boolean=false):MutableMap<String,Any> {
+        val n=network(c)
+        val p=prefs(c)
+        if(location!=null){
+            val nearest=n.nearest(location.latitude,location.longitude)
+            val meters=nearest.distance(location.latitude,location.longitude).roundToInt()
+            require(meters<=5000)
+            p.edit().putString("from",nearest.id).putInt("distance",meters)
+                .putInt("accuracy",location.accuracy.roundToInt()).putLong("located",location.time)
+                .putInt("walk",ceil(meters/60.0).toInt()+3).apply()
+        }
+        val walk=p.getInt("walk",5)
+        val margin=p.getInt("margin",10)
+        val from=p.getString("from","")!!
+        val home=p.getString("home","")!!
+        val result=n.report(from,home,Network.now(System.currentTimeMillis()),walk,margin)
+        result["fromId"]=from
+        result["homeId"]=home
+        result["walk"]=walk
+        result["margin"]=margin
+        result["distance"]=p.getInt("distance",-1)
+        result["accuracy"]=p.getInt("accuracy",0)
+        result["located"]=Network.date(p.getLong("located",0),"dd/MM HH:mm")
+        result["stale"]=System.currentTimeMillis()-n.stamp>24*3600000L
+        result["auto"]=p.getBoolean("auto",true)
+        result["syncIssue"]=p.getBoolean("syncIssue",false)
+        if(all)result["stations"]=n.list()
+        result["dataset"]=n.stamp
+        if(!checking)Reminder.sync(c,result,enable,force)
+        if(!background)try{Traffic.refresh(c,result)}catch(_:Exception){result["traffic"]="Direct indisponible"}
+        if(!checking)Reminder.warn(c,result)
+        return result
+    }
+}
+
+class MainActivity: FlutterActivity(), LocationListener {
+    private var permissionResult:MethodChannel.Result?=null
+    private var waiting:MethodChannel.Result?=null
+    private val handler=Handler(Looper.getMainLooper())
+    private val timeout=Runnable{finishLocation(null)}
+    private val gps get()=getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    override fun configureFlutterEngine(engine:FlutterEngine){
+        super.configureFlutterEngine(engine)
+        val app=applicationContext
+        val pref=Store.prefs(app)
+        if(pref.contains("protectedKey")){
+            pref.edit().remove("protectedKey").apply()
+            runCatching { java.security.KeyStore.getInstance("AndroidKeyStore").apply {load(null);deleteEntry("metro.prim")} }
+        }
+        ScheduleJob.plan(app)
+        MethodChannel(engine.dartExecutor.binaryMessenger,"fr.retours/metro").setMethodCallHandler { call,result ->
+            val c=applicationContext
+            when(call.method){
+                "online"->{
+                    Store.prefs(c).edit().putBoolean("online",call.argument<Boolean>("enabled")==true).apply()
+                    Traffic.clear()
+                    send(result,force=true)
+                }
+                "auto"->{
+                    Store.prefs(c).edit().putBoolean("auto",call.argument<Boolean>("enabled")==true).apply()
+                    ScheduleJob.plan(c);send(result)
+                }
+                "link"->{
+                    val url=when(call.argument<String>("id")){
+                        "gtfs"->"https://prim.iledefrance-mobilites.fr/fr/jeux-de-donnees/offre-horaires-tc-gtfs-idfm"
+                        "prim"->"https://prim.iledefrance-mobilites.fr/fr/apis/idfm-ivtr-requete_unitaire"
+                        "license"->"https://cloud.fabmob.io/s/eYWWJBdM3fQiFNm"
+                        "terms"->Traffic.BASE+"terms"
+                        "privacy"->Traffic.BASE+"privacy"
+                        else->Traffic.BASE+"sources"
+                    }
+                    try{startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));result.success(null)}
+                    catch(_:Exception){result.error("browser","Navigateur indisponible",null)}
+                }
+                "alarm"->{
+                    if(call.argument<Boolean>("enabled")!=true)send(result,enable=false)
+                    else if(Build.VERSION.SDK_INT>=33&&!granted(POST_NOTIFICATIONS)){
+                        permissionResult=result
+                        requestPermissions(arrayOf(POST_NOTIFICATIONS),46)
+                    }else enableAlarm(result)
+                }
+                "locate"->{
+                    if(waiting!=null)result.error("busy","Localisation en cours",null)
+                    else {
+                        waiting=result
+                        if(granted(ACCESS_COARSE_LOCATION)||granted(ACCESS_FINE_LOCATION))startLocation()
+                        else requestPermissions(arrayOf(ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION),45)
+                    }
+                }
+                "update"->Store.updater.execute {
+                    try { Store.update(c);send(result,true) }
+                    catch(_:Exception){Store.prefs(c).edit().putBoolean("syncIssue",true).apply();handler.post { result.error("download","Mise à jour impossible. Les précédents horaires sont conservés.",null) }}
+                }
+                "init","report","save"->{
+                    if(call.method=="save"){
+                        val e=Store.prefs(c).edit()
+                        call.argument<String>("from")?.let{e.putString("from",it).remove("located").remove("accuracy").putInt("distance",-1).putInt("walk",5)}
+                        call.argument<String>("home")?.let{e.putString("home",it)}
+                        call.argument<Int>("walk")?.let{e.putInt("walk",it.coerceIn(0,120))}
+                        call.argument<Int>("margin")?.let{e.putInt("margin",it.coerceIn(0,30))}
+                        e.apply()
+                    }
+                    send(result,call.method=="init")
+                }
+                else->result.notImplemented()
+            }
+        }
+    }
+    private fun enableAlarm(r:MethodChannel.Result){
+        val uri=android.net.Uri.parse("package:$packageName")
+        if(!Reminder.notifications(this)){
+            runCatching {startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,uri))}
+            r.error("permission","Autorise les notifications puis réactive le rappel.",null)
+        }else if(!Reminder.exact(this)){
+            runCatching {startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,uri))}
+            r.error("exact","Autorise « Alarmes et rappels », puis réactive le rappel ici.",null)
+        }else send(r,enable=true)
+    }
+    private fun send(r:MethodChannel.Result,all:Boolean=false,loc:Location?=null,enable:Boolean?=null,force:Boolean=false){
+        val c=applicationContext
+        Store.worker.execute {
+            try {
+                val m=Store.report(c,loc,all,enable,force=force)
+                handler.post{ r.success(m) }
+                runCatching { MetroWidget().render(c,m) }
+            }catch(_:Exception){
+                handler.post{r.error("data",if(loc!=null)"Aucune station à moins de 5 km. Choisis ton départ." else "Lecture des horaires impossible.",null)}
+            }
+        }
+    }
+    private fun granted(s:String)=checkSelfPermission(s)==PackageManager.PERMISSION_GRANTED
+    override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
+        super.onRequestPermissionsResult(code,permissions,results)
+        if(code==45)startLocation()
+        if(code==46){
+            val r=permissionResult?:return
+            permissionResult=null
+            if(granted(POST_NOTIFICATIONS))enableAlarm(r)
+            else r.error("permission","Notifications désactivées. Aucun rappel programmé.",null)
+        }
+    }
+    private fun startLocation(){
+        var requested=false
+        for(provider in listOf("fused","network","gps")){
+            try {
+                if(!gps.isProviderEnabled(provider))continue
+                if(provider=="gps" && !granted(ACCESS_FINE_LOCATION))continue
+                gps.requestLocationUpdates(provider,1000L,0f,this,Looper.getMainLooper())
+                requested=true
+            } catch(_:Exception){}
+        }
+        if(requested)handler.postDelayed(timeout,20000) else finishLocation(null)
+    }
+    override fun onLocationChanged(l:Location){
+        if(l.hasAccuracy() && l.accuracy<=2500 && SystemClock.elapsedRealtimeNanos()-l.elapsedRealtimeNanos<=90000000000L)finishLocation(l)
+    }
+    override fun onProviderEnabled(s:String){}
+    override fun onProviderDisabled(s:String){}
+    @Deprecated("Compatibility")
+    override fun onStatusChanged(s:String,i:Int,b:Bundle?){}
+    private fun finishLocation(l:Location?){
+        val r=waiting?:return
+        waiting=null
+        handler.removeCallbacks(timeout)
+        runCatching{gps.removeUpdates(this)}
+        if(l!=null)send(r,false,l)
+        else r.error("gps","Position indisponible. Autorise la localisation ou choisis une station.",null)
+    }
+    override fun onStop(){finishLocation(null);super.onStop()}
+}
+
+class MetroWidget:AppWidgetProvider(){
+    override fun onReceive(c:Context,i:Intent){
+        if(i.action !in listOf("getmehome.needaname.fr.REFRESH","getmehome.needaname.fr.MODE",AppWidgetManager.ACTION_APPWIDGET_UPDATE)){
+            super.onReceive(c,i);return
+        }
+        val token=goAsync()
+        Store.worker.execute {
+            try {
+                val prefs=Store.prefs(c)
+                if(i.action=="getmehome.needaname.fr.MODE")prefs.edit().putBoolean("near",!prefs.getBoolean("near",false)).apply()
+                render(c,Store.report(c))
+            } finally {token.finish()}
+        }
+    }
+    fun render(c:Context,m:Map<String,Any>){
+        val v=RemoteViews(c.packageName,R.layout.metro)
+        val near=Store.prefs(c).getBoolean("near",false)
+        val legs=m["legs"] as List<*>
+        val first=legs.firstOrNull() as? Map<*,*>
+        val deps=(m["departures"] as List<*>).filterIsInstance<Map<*,*>>()
+        val dep=deps.firstOrNull{it["dir"]=="${first?.get("line")} · ${first?.get("dir")}"}?:deps.firstOrNull()
+        val valid=m["valid"]==true
+        val title=when {
+            !(m["risk"] as? String).isNullOrEmpty()->"Trajet à risque"
+            !valid->"Horaires à mettre à jour"
+            m["stale"]==true->"Horaires à vérifier"
+            m["station"]==""->"Choisir le départ"
+            near->dep?.get("next")?:"Aucun départ"
+            m["home"]==""->"Choisir la maison"
+            m["station"]==m["home"]->"Déjà à destination"
+            first==null->"Aucun trajet trouvé"
+            m["missed"]==true->"Départ conseillé passé"
+            else->"Partir à ${m["safe"]}"
+        }
+        val detail=when {
+            !(m["risk"] as? String).isNullOrEmpty()->m["risk"].toString()
+            !valid->"Ouvrir Dernier Métro"
+            near && dep!=null->"${dep["dir"]} · Dernier ${dep["last"]}"
+            first!=null->"${first["line"]} à ${first["dep"]} → ${m["home"]}"
+            else->"Toucher pour configurer"
+        }
+        v.setTextViewText(R.id.header,"${m["station"]}  ·  Prévu · MAJ ${Network.date(System.currentTimeMillis(),"dd/MM HH:mm")}")
+        v.setTextViewText(R.id.headline,title.toString())
+        v.setTextViewText(R.id.detail,detail)
+        v.setTextViewText(R.id.mode,if(near)"Retour" else "À proximité")
+        fun tap(action:String)=PendingIntent.getBroadcast(c,0,Intent(c,MetroWidget::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        v.setOnClickPendingIntent(R.id.step,tap("getmehome.needaname.fr.REFRESH"))
+        v.setOnClickPendingIntent(R.id.mode,tap("getmehome.needaname.fr.MODE"))
+        v.setOnClickPendingIntent(R.id.headline,PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE))
+        AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c,MetroWidget::class.java),v)
+    }
+}
