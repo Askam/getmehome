@@ -67,16 +67,17 @@ internal object Store {
         if(!checking)Reminder.sync(c,result,enable,force)
         if(!background)try{Traffic.refresh(c,result)}catch(_:Exception){result["traffic"]="Direct indisponible"}
         if(!checking)Reminder.warn(c,result)
-        if(!background && !checking && p.getBoolean("near",false)){
-            journey(c,result,"next",0)?.let { result["widgetJourney"]=it }
+        // The widget shows the next departure by default, also after a background refresh.
+        if(!checking && p.getBoolean("near",true)){
+            journey(c,result,"next",0,background)?.let { result["widgetJourney"]=it }
         }
         return result
     }
-    fun journey(c:Context,m:Map<String,Any>,action:String,cursor:Int):MutableMap<String,Any>? {
+    fun journey(c:Context,m:Map<String,Any>,action:String,cursor:Int,background:Boolean=false):MutableMap<String,Any>? {
         val route=network(c).journey(m["fromId"] as String,m["homeId"] as String,
             Network.now(System.currentTimeMillis()),m["walk"] as Int,cursor,action,m["cursor"] as? Int ?: -1)
             ?:return null
-        if(route["nightService"]!=true)runCatching { Traffic.refresh(c,route) }
+        if(!background && route["nightService"]!=true)runCatching { Traffic.refresh(c,route) }
         return route
     }
 }
@@ -233,27 +234,36 @@ class MainActivity: FlutterActivity(), LocationListener {
 
 class MetroWidget:AppWidgetProvider(){
     override fun onReceive(c:Context,i:Intent){
-        if(i.action !in listOf("getmehome.needaname.fr.REFRESH","getmehome.needaname.fr.MODE",AppWidgetManager.ACTION_APPWIDGET_UPDATE)){
+        if(i.action !in listOf("getmehome.needaname.fr.REFRESH","getmehome.needaname.fr.MODE","getmehome.needaname.fr.TICK",AppWidgetManager.ACTION_APPWIDGET_UPDATE)){
             super.onReceive(c,i);return
         }
         val token=goAsync()
         Store.worker.execute {
             try {
                 val prefs=Store.prefs(c)
-                if(i.action=="getmehome.needaname.fr.MODE")prefs.edit().putBoolean("near",!prefs.getBoolean("near",false)).apply()
-                render(c,Store.report(c))
+                if(i.action=="getmehome.needaname.fr.MODE")prefs.edit().putBoolean("near",!prefs.getBoolean("near",true)).apply()
+                // TICK: the shown departure has left. Recompute on the phone only, no network call.
+                render(c,Store.report(c,background=i.action=="getmehome.needaname.fr.TICK"))
             } finally {token.finish()}
         }
     }
     fun render(c:Context,m:Map<String,Any>){
         val v=RemoteViews(c.packageName,R.layout.metro)
-        val near=Store.prefs(c).getBoolean("near",false)
+        val near=Store.prefs(c).getBoolean("near",true)
         val route=if(near)m["widgetJourney"] as? Map<*,*> else m
-        val first=(route?.get("legs") as? List<*>)?.firstOrNull() as? Map<*,*>
+        val legs=(route?.get("legs") as? List<*>)?.filterIsInstance<Map<*,*>>().orEmpty()
+        val first=legs.firstOrNull()
+        val now=System.currentTimeMillis()
+        // The walk to the station is unknown: show train times, never a time to leave.
+        val gone=first!=null && (first["startAt"] as? Long ?: 0L)<now
         val risk=route?.get("risk") as? String
         val valid=m["valid"]==true
-        val night=(m["night"] as? List<*>)?.filterIsInstance<Map<*,*>>()?.firstOrNull()
-        val afterLast=!near && night!=null && (first==null || m["missed"]==true)
+        val nightLegs=(m["night"] as? List<*>)?.filterIsInstance<Map<*,*>>().orEmpty()
+        val night=nightLegs.firstOrNull()
+        val afterLast=!near && night!=null && (first==null || gone)
+        val last=(m["legs"] as? List<*>)?.firstOrNull() as? Map<*,*>
+        fun path(l:List<Map<*,*>>)=l.joinToString(" › "){it["line"].toString()}
+        val estimate=first?.get("estimate")?.let{" · direct $it"}?:""
         val title=when {
             !risk.isNullOrEmpty()->"Trajet à risque"
             !valid->"Horaires à mettre à jour"
@@ -261,19 +271,32 @@ class MetroWidget:AppWidgetProvider(){
             m["station"]==""->"Choisir le départ"
             m["home"]==""->"Choisir la destination"
             m["station"]==m["home"]->"Déjà à destination"
-            near && first!=null->"${first["line"]} · ${first["dep"]}"
-            afterLast->"Nuit · partir à ${m["nightLeave"]}"
-            first==null->"Aucun trajet trouvé"
-            m["missed"]==true->"Départ conseillé passé"
-            else->"Partir à ${m["safe"]}"
+            afterLast->"${night!!["line"]} · ${night["dep"]}"
+            first==null->if(near)"Aucun départ" else "Aucun trajet trouvé"
+            gone->"Dernier train passé"
+            near->"${first["line"]} · ${first["dep"]}"
+            else->"Dernier ${first["line"]} · ${first["dep"]}"
         }
         val detail=when {
             !risk.isNullOrEmpty()->risk
             !valid->"Ouvrir Dernier Métro"
-            near && first!=null->"→ ${m["home"]} · ${first["estimate"]?:"Horaire prévu"}"
-            afterLast->"${night!!["line"]} à ${night["dep"]} · arrivée ${m["nightArrive"]}"
-            first!=null->"${first["line"]} à ${first["dep"]} → ${m["home"]}"
+            afterLast->"Bus de nuit ${path(nightLegs)} → ${m["home"]} · arrivée ${m["nightArrive"]}"
+            first!=null && !gone->"→ ${m["home"]} · arrivée ${legs.last()["arr"]}$estimate\n"+
+                when {
+                    !near || last==null->path(legs)
+                    last["startAt"]==first["startAt"]->"C’est le dernier départ"
+                    else->"Dernier ${last["line"]} à ${last["dep"]}"
+                }
+            first!=null->"Aucun bus de nuit trouvé"
             else->"Toucher pour configurer"
+        }
+        // Refresh just after the shown departure leaves, while the screen is on (no wake-up).
+        val shown=if(afterLast)night!!["startAt"] as? Long else first?.get("startAt") as? Long
+        val tick=PendingIntent.getBroadcast(c,1,Intent(c,MetroWidget::class.java).setAction("getmehome.needaname.fr.TICK"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        c.getSystemService(android.app.AlarmManager::class.java).run {
+            if(shown!=null && shown>now && shown-now<6*3600000L)set(android.app.AlarmManager.RTC,shown+30000L,tick)
+            else cancel(tick)
         }
         v.setTextViewText(R.id.header,"${m["station"]}  ·  Prévu · MAJ ${Network.date(System.currentTimeMillis(),"dd/MM HH:mm")}")
         v.setTextViewText(R.id.headline,title.toString())
