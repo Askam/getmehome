@@ -42,6 +42,7 @@ public final class Feed {
     static void check(boolean ok)throws IOException{if(!ok)throw new IOException("GTFS incompatible");}
     static class Train {
         String line,dir,service;
+        boolean rail;
         int n;
         int[] stops=new int[128];
         Train(String l,String d,String s){line=l;dir=d;service=s;}
@@ -50,15 +51,34 @@ public final class Feed {
             stops[n++]=seq;stops[n++]=id*4+flags;stops[n++]=a;stops[n++]=d;
         }
     }
-    public static void compile(File f,File output,long stamp)throws Exception{
+    // Display label of a route kept in the full network, or null. Metro only in
+    // the legacy format (IDFM-2), whose readers add the M prefix themselves.
+    static String label(String type,String name,boolean full){
+        if(type.equals("1"))return full?"M"+name:name;
+        if(!full)return null;
+        if(type.equals("0")&&name.matches("T[0-9]{1,2}[ab]?"))return name;
+        if(type.equals("2")&&name.matches("[A-E]"))return "RER "+name;
+        if(type.equals("2")&&name.matches("[F-Z]"))return "Train "+name;
+        if(type.equals("3")&&name.matches("N[0-9]{1,3}"))return name;
+        return null;
+    }
+    public static void compile(File f,File output,long stamp)throws Exception{compile(f,output,stamp,false);}
+    public static void compile(File f,File output,long stamp,boolean full)throws Exception{
         try(ZipFile z=new ZipFile(f); DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(output),65536),65536))){
             Map<String,String> lines=new HashMap<>();
-            rows(z,"routes",null,r->{if(r[5].equals("1"))lines.put(r[0],r[2]);});
-            check(lines.size()>=16);
+            Set<String> rails=new HashSet<>();
+            rows(z,"routes",null,r->{
+                String l=label(r[5],r[2],full);
+                if(l!=null){lines.put(r[0],l);if(r[5].equals("2"))rails.add(r[0]);}
+            });
+            check(lines.size()>=(full?60:16));
             Map<String,Train> trips=new LinkedHashMap<>();
             Set<String> services=new HashSet<>();
             rows(z,"trips",lines.keySet(),r->{
-                services.add(r[1]);trips.put(r[2],new Train(lines.get(r[0]),r[3],r[1]));
+                services.add(r[1]);
+                Train t=new Train(lines.get(r[0]),r[3],r[1]);
+                t.rail=rails.contains(r[0]);
+                trips.put(r[2],t);
             });
             Map<String,Set<String>> dates=new HashMap<>();
             for(String id:services)dates.put(id,new TreeSet<>());
@@ -87,7 +107,14 @@ public final class Feed {
             check(ids.size()>500 && trips.size()>5000);
             String[][] stops=new String[ids.size()][];
             rows(z,"stops",ids.keySet(),r->stops[ids.get(r[0])]=r);
-            out.writeUTF("IDFM-2");out.writeLong(stamp);
+            out.writeUTF(full?"IDFM-3":"IDFM-2");out.writeLong(stamp);
+            if(full){
+                // SIRI LineRef code (C01742) to label, for the live departures.
+                out.writeInt(lines.size());
+                for(Map.Entry<String,String> e:new TreeMap<>(lines).entrySet()){
+                    out.writeUTF(e.getKey().substring(e.getKey().indexOf(':')+1));out.writeUTF(e.getValue());
+                }
+            }
             out.writeInt(stops.length);
             for(String[] r:stops){
                 check(r!=null);out.writeUTF(r[9].isEmpty()?r[0]:r[9]);
@@ -108,7 +135,9 @@ public final class Feed {
             out.writeInt(trips.size());
             for(Train t:trips.values()){
                 check(t.n>=8);
-                out.writeUTF(t.service);out.writeUTF(t.line);out.writeUTF(t.dir);out.writeInt(t.n/4);
+                // Train headsigns are mission codes (NATO, UZAR): show the terminus.
+                String dir=t.rail?stops[t.stops[t.n-3]/4][2]:t.dir;
+                out.writeUTF(t.service);out.writeUTF(t.line);out.writeUTF(dir);out.writeInt(t.n/4);
                 for(int i=0;i<t.n;i+=4){
                     check(i==0||t.stops[i]>t.stops[i-4]);
                     for(int k=1;k<4;k++)out.writeInt(t.stops[i+k]);

@@ -22,8 +22,11 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         data=Path(tmp.name)
         digest=hashlib.sha256(b"example").hexdigest()
+        full=hashlib.sha256(b"network").hexdigest()
         (data/(digest+".gz")).write_bytes(b"example")
-        (data/"current.json").write_text(json.dumps(dict(stations=["71311","71264","73633"],stamp=10,sha256=digest,bytes=7)))
+        (data/(full+".gz")).write_bytes(b"network")
+        (data/"current.json").write_text(json.dumps(dict(stations=["71311","71264","73633"],stamp=10,sha256=digest,bytes=7,
+            v2=dict(stamp=10,sha256=full,bytes=7),lines=["C01742","C01389"])))
         p=patch.multiple(app,DATA=data,KEY="test-only",DAILY=2,SECOND=5,paused=0,clients={},cache={})
         p.start()
         self.addCleanup(p.stop)
@@ -33,7 +36,10 @@ class ServerTests(unittest.TestCase):
         for route in ["sources","privacy","terms","licence.pdf","Feed.java","Network.java","Prepare.java","health"]:
             self.assertEqual(call(route)[0],200)
         self.assertEqual(call("v1/metro.gz"),(200,b"example"))
+        self.assertEqual(call("v2/network.gz"),(200,b"network"))
         self.assertNotIn("stations",json.loads(call("v1/feed")[1]))
+        self.assertEqual(json.loads(call("v2/feed")[1])["sha256"],hashlib.sha256(b"network").hexdigest())
+        self.assertEqual(call("v3/feed")[0],404)
         self.assertEqual(call("v1/feed","POST")[0],405)
 
     def test_stations(self):
@@ -44,8 +50,14 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(call("v1/stops/71311")[0],503)
             f.assert_not_called()
 
+    def test_lines(self):
+        with patch.object(app,"fetch",return_value={}) as f:
+            self.assertEqual(call("v1/stops/71311")[0],200)
+            self.assertIn("C01742",f.call_args[0][1])
+            self.assertIn("C01371",f.call_args[0][1])
+
     def test_coalescing(self):
-        def fake(s):
+        def fake(s,lines=None):
             time.sleep(.03)
             return {"station":s}
         with patch.object(app,"fetch",side_effect=fake) as f:
@@ -81,11 +93,14 @@ class ServerTests(unittest.TestCase):
         def visit(code):
             return {"MonitoredVehicleJourney":{"LineRef":{"value":"STIF:Line::"+code+":"},
                     "VehicleRef":"unneeded","MonitoredCall":{"ExpectedDepartureTime":"sample"}}}
-        data=app.clean({"Siri":{"ServiceDelivery":{"ResponseTimestamp":"now",
-            "StopMonitoringDelivery":[{"MonitoredStopVisit":[visit("C01379"),visit("C00000")]}]}}})
+        payload={"Siri":{"ServiceDelivery":{"ResponseTimestamp":"now",
+            "StopMonitoringDelivery":[{"MonitoredStopVisit":[visit("C01379"),visit("C00000"),visit("C01742")]}]}}}
+        data=app.clean(payload)
         delivery=data["Siri"]["ServiceDelivery"]["StopMonitoringDelivery"][0]
         self.assertEqual(delivery["ResponseTimestamp"],"now")
         self.assertEqual(len(delivery["MonitoredStopVisit"]),1)
+        wide=app.clean(payload,app.METRO|{"C01742"})["Siri"]["ServiceDelivery"]["StopMonitoringDelivery"][0]
+        self.assertEqual(len(wide["MonitoredStopVisit"]),2)
         self.assertNotIn("unneeded",str(data))
         self.assertIn("sample",str(data))
 

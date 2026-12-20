@@ -35,6 +35,7 @@ public class TransitTest {
         data.put("IDFM:71311",Transit.parse(late.replace("Pont de Sèvres","Autre direction"),now));
         Transit.apply(m,data,now);
         assert m.get("matched").equals(0);
-        System.out.println("OK delay, transfer, missing, stale, cancellation, direction, time, reminder across midnight");
+        assert "RER A".equals(Network.LINES.get("C01742")) && "T3a".equals(Network.LINES.get("C01391"));
+        System.out.println("OK RER and tram line codes, delay, transfer, missing, stale, cancellation, direction, time, reminder across midnight");
     }
 }
