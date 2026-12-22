@@ -61,6 +61,7 @@ internal object Store {
         result["located"]=Network.date(p.getLong("located",0),"dd/MM HH:mm")
         result["stale"]=System.currentTimeMillis()-n.stamp>24*3600000L
         result["auto"]=p.getBoolean("auto",true)
+        result["widgetGps"]=p.getBoolean("widgetGps",false)
         result["syncIssue"]=p.getBoolean("syncIssue",false)
         if(all)result["stations"]=n.list()
         result["dataset"]=n.stamp
@@ -137,6 +138,11 @@ class MainActivity: FlutterActivity(), LocationListener {
                     Store.prefs(c).edit().putBoolean("online",call.argument<Boolean>("enabled")==true).apply()
                     Traffic.clear()
                     send(result,force=true)
+                }
+                "widgetGps"->{
+                    // send() redraws the widget, so its ↻ button follows the new choice at once.
+                    Store.prefs(c).edit().putBoolean("widgetGps",call.argument<Boolean>("enabled")==true).apply()
+                    send(result)
                 }
                 "auto"->{
                     Store.prefs(c).edit().putBoolean("auto",call.argument<Boolean>("enabled")==true).apply()
@@ -275,7 +281,8 @@ class MetroWidget:AppWidgetProvider(){
             } finally {token.finish()}
         }
     }
-    fun render(c:Context,m:Map<String,Any>){
+    // notice: one line shown instead of the detail, e.g. why the position was not updated.
+    fun render(c:Context,m:Map<String,Any>,notice:String?=null){
         val v=RemoteViews(c.packageName,R.layout.metro)
         val near=Store.prefs(c).getBoolean("near",true)
         val route=if(near)m["widgetJourney"] as? Map<*,*> else m
@@ -336,10 +343,19 @@ class MetroWidget:AppWidgetProvider(){
         }
         v.setTextViewText(R.id.header,"${m["station"]}  ·  Prévu · MAJ ${Network.date(System.currentTimeMillis(),"dd/MM HH:mm")}")
         v.setTextViewText(R.id.headline,title.toString())
-        v.setTextViewText(R.id.detail,detail)
+        v.setTextViewText(R.id.detail,notice ?: detail)
         v.setTextViewText(R.id.mode,if(near)"Dernier" else "Prochain")
         fun tap(action:String)=PendingIntent.getBroadcast(c,0,Intent(c,MetroWidget::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        v.setOnClickPendingIntent(R.id.step,tap("getmehome.needaname.fr.REFRESH"))
+        // ↻ takes a new position when the departure comes from the GPS (or is not set yet),
+        // as the in-app refresh does. A station chosen by hand is kept, unless the user
+        // asked the widget to always locate.
+        val p=Store.prefs(c)
+        val manual=!p.getBoolean("widgetGps",false) && !p.contains("located") && p.getString("from","")!=""
+        v.setTextViewText(R.id.step,"↻")
+        v.setOnClickPendingIntent(R.id.step,if(manual)tap("getmehome.needaname.fr.REFRESH")
+            else PendingIntent.getActivity(c,2,Intent(c,LocateActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+                PendingIntent.FLAG_IMMUTABLE))
         v.setOnClickPendingIntent(R.id.mode,tap("getmehome.needaname.fr.MODE"))
         v.setOnClickPendingIntent(R.id.headline,PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE))
         AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c,MetroWidget::class.java),v)

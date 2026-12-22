@@ -977,6 +977,20 @@ class _LiveHomeState extends State<LiveHome> with WidgetsBindingObserver {
                 ),
               ]),
               block([
+                heading('Widget'),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('↻ reprend toujours ma position'),
+                  subtitle: const Text(
+                    'Sinon, une station de départ choisie à la main est conservée et ↻ actualise seulement les horaires.',
+                  ),
+                  value: m['widgetGps'] == true,
+                  onChanged: ready
+                      ? (v) => load('widgetGps', args: {'enabled': v})
+                      : null,
+                ),
+              ]),
+              block([
                 heading('Horaires prévus'),
                 small(
                   'Service du ${date(m["day"])} · heure de Paris. Le calcul utilise les horaires prévus. Les estimations PRIM, si disponibles, sont indiquées séparément.',

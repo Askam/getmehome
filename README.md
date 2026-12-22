@@ -1,6 +1,6 @@
-# Dernier Métro · GetMeHome 1.5.0
+# Dernier Métro · GetMeHome 1.5.1
 
-Android 7 et plus, versionCode 6, getmehome.needaname.fr. Les versions web et iOS restent les maquettes de la première version, identifiées comme démo.
+Android 7 et plus, versionCode 7, getmehome.needaname.fr. Les versions web et iOS restent les maquettes de la première version, identifiées comme démo.
 
 ## Sur Android
 
@@ -10,7 +10,7 @@ Toucher le départ ou la destination dans le bandeau pour changer de station. Ut
 
  Le bouton de localisation cherche la station de métro, RER, Transilien ou tramway la plus proche à vol d’oiseau dans un rayon de 5 km. La précision dépend du signal et des permissions Android. Corriger le temps de marche et d’accès au quai si nécessaire. L’estimation initiale utilise une minute par 60 mètres et trois minutes pour le quai. La marge de sécurité s’ajoute à cette durée.
 
-L’actualisation dans l’application redemande une position si le départ vient du GPS. Avec un départ manuel, elle conserve ce choix. Le widget actualise les horaires de la station enregistrée, sans localisation en arrière-plan. Toucher le titre du widget pour rouvrir l’application. Une station peut être supprimée en ouvrant sa fiche puis en choisissant « Effacer cette station ».
+L’actualisation dans l’application redemande une position si le départ vient du GPS. Avec un départ manuel, elle conserve ce choix. Le bouton ↻ du widget fait de même : si le départ vient du GPS, il ouvre une fenêtre invisible le temps d’obtenir une position (15 s au plus), choisit la station la plus proche puis met le widget à jour. Avec un départ manuel, il actualise seulement les horaires, sauf si l’option « ↻ reprend toujours ma position » est activée dans la section Widget. L’application ne demande pas la localisation en arrière-plan : les mises à jour automatiques du widget gardent la station enregistrée. Toucher le titre du widget pour rouvrir l’application. Une station peut être supprimée en ouvrant sa fiche puis en choisissant « Effacer cette station ».
 
 ## Alerte et prévisions Android
 
